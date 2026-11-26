@@ -50,17 +50,34 @@ VITALS = {
         "normal": (95, 100), "urgent_low": 91, "urgent_high": None,
         "range_text": "95-100 %",
     },
+    # Blood pressure: the LOW side uses "normal"[0] and "urgent_low" (unchanged).
+    # The HIGH side uses the American Heart Association categories below, so
+    # "normal"[1] is just the top of the AHA Normal category.
     "sysbp": {
         "name": "Systolic BP", "unit": "mmHg", "group": CARDIOVASCULAR,
-        "normal": (100, 139), "urgent_low": 90, "urgent_high": 180,
-        "range_text": "100-139 mmHg",
+        "normal": (100, 119), "urgent_low": 90, "urgent_high": None,
+        "range_text": "100-119 mmHg",
     },
     "diasbp": {
         "name": "Diastolic BP", "unit": "mmHg", "group": CARDIOVASCULAR,
-        "normal": (60, 89), "urgent_low": 40, "urgent_low_strict": True,
-        "urgent_high": 120, "range_text": "60-89 mmHg",
+        "normal": (60, 79), "urgent_low": 40, "urgent_low_strict": True,
+        "urgent_high": None, "range_text": "60-79 mmHg",
     },
 }
+
+BP_VITALS = ("sysbp", "diasbp")
+
+# American Heart Association blood pressure categories, lowest to highest.
+# (name, level). Elevated stays NORMAL level: it is shown as a note, not a flag.
+BP_CATEGORIES = [
+    ("Normal", NORMAL),
+    ("Elevated", NORMAL),
+    ("High BP Stage 1", WARNING),
+    ("High BP Stage 2", WARNING),
+    ("Hypertensive crisis", URGENT),
+]
+NORMAL_BP, ELEVATED_BP, STAGE_1, STAGE_2, CRISIS = range(len(BP_CATEGORIES))
+CRISIS_ADVICE = "consult the physician immediately"
 
 COLUMNS = {
     "temp": [("d1_temp_min", "lowest"), ("d1_temp_max", "highest")],
@@ -97,10 +114,49 @@ def _fmt(value):
     return f"{value:.0f}" if value == int(value) else f"{value:.1f}"
 
 
+def bp_reading_category(vital, value):
+    """AHA category number (NORMAL_BP ... CRISIS) for ONE systolic or diastolic value.
+
+    Systolic:  <120 Normal, 120-129 Elevated, 130-139 Stage 1, 140-180 Stage 2, >180 crisis
+    Diastolic: <80 Normal,  80-89 Stage 1,  90-120 Stage 2,  >120 crisis
+    (Elevated only exists for systolic: AHA Elevated needs diastolic < 80.)
+    """
+    if vital == "sysbp":
+        if value > 180:
+            return CRISIS
+        if value >= 140:
+            return STAGE_2
+        if value >= 130:
+            return STAGE_1
+        if value >= 120:
+            return ELEVATED_BP
+        return NORMAL_BP
+    if value > 120:
+        return CRISIS
+    if value >= 90:
+        return STAGE_2
+    if value >= 80:
+        return STAGE_1
+    return NORMAL_BP
+
+
+def bp_label(category):
+    """'High BP Stage 1 (warning)', 'Elevated (note)', 'Hypertensive crisis (URGENT)'."""
+    name, level = BP_CATEGORIES[category]
+    if category == NORMAL_BP:
+        return name
+    if category == ELEVATED_BP:
+        return f"{name} (note)"
+    return f"{name} ({'URGENT' if level == URGENT else 'warning'})"
+
+
 def classify_vital(vital, value):
     """Return normal / warning / urgent for one vital-sign value."""
     rule = VITALS[vital]
     low, high = rule["normal"]
+    if vital in BP_VITALS and value >= low:
+        # High side of BP: AHA category decides the level.
+        return BP_CATEGORIES[bp_reading_category(vital, value)][1]
     if low <= value <= high:
         return NORMAL
     urgent_low = rule["urgent_low"]
@@ -179,6 +235,10 @@ def assess(patient):
             value = float(value)
             level = classify_vital(vital, value)
             interpretation = _interpretation(level, value, rule["normal"])
+            bp_category = None
+            if vital in BP_VITALS and value >= rule["normal"][0]:
+                bp_category = bp_reading_category(vital, value)
+                interpretation = bp_label(bp_category)
             if vital == "resprate" and ventilated:
                 interpretation = f"{interpretation}. {VENTILATOR_NOTE}"
             findings.append({
@@ -186,6 +246,7 @@ def assess(patient):
                 "range_text": rule["range_text"], "level": level,
                 "interpretation": interpretation,
                 "group": rule["group"], "short": rule["name"], "vital": vital,
+                "bp_category": bp_category,
             })
 
     total = gcs_total(patient)
@@ -205,8 +266,52 @@ def assess(patient):
     return findings
 
 
+def _highest(patient, vital):
+    """Highest recorded value of a vital (from its lowest/highest columns), or None."""
+    values = [float(patient.get(col)) for col, _ in COLUMNS[vital]
+              if not _missing(patient.get(col))]
+    return max(values) if values else None
+
+
+def bp_overall(patient):
+    """The patient's AHA blood pressure category from the highest readings.
+
+    Systolic and diastolic are categorised separately; when they differ,
+    the HIGHER category is used. Returns None if no BP was recorded.
+    """
+    systolic, diastolic = _highest(patient, "sysbp"), _highest(patient, "diasbp")
+    if systolic is None and diastolic is None:
+        return None
+    sys_cat = bp_reading_category("sysbp", systolic) if systolic is not None else NORMAL_BP
+    dia_cat = bp_reading_category("diasbp", diastolic) if diastolic is not None else NORMAL_BP
+    category = max(sys_cat, dia_cat)
+    reading = (f"{_fmt(systolic) if systolic is not None else '?'}/"
+               f"{_fmt(diastolic) if diastolic is not None else '?'} mmHg")
+    return {
+        "category": category,
+        "name": BP_CATEGORIES[category][0],
+        "level": BP_CATEGORIES[category][1],
+        "label": bp_label(category),
+        "reading": reading,
+        "sys_category": sys_cat if systolic is not None else None,
+        "dia_category": dia_cat if diastolic is not None else None,
+    }
+
+
+def bp_notes(patient):
+    """Notes that are NOT flags. Today: AHA 'Elevated' blood pressure."""
+    bp = bp_overall(patient)
+    if bp is None or bp["category"] != ELEVATED_BP:
+        return []
+    return [f"Blood pressure {bp['reading']}: Elevated (note, not a flag). "
+            "Recheck BP and keep monitoring."]
+
+
 def vital_signs_table(patient):
-    """Table with Finding, Normal Range, Interpretation (one row per value)."""
+    """Table with Finding, Normal Range, Interpretation (one row per value).
+
+    After the BP readings, one extra row shows the overall AHA BP category.
+    """
     rows = []
     for f in assess(patient):
         if f["value"] is None:
@@ -219,6 +324,24 @@ def vital_signs_table(patient):
             "Normal Range": f["range_text"],
             "Interpretation": f["interpretation"],
         })
+    bp = bp_overall(patient)
+    if bp is not None:
+        text = bp["label"]
+        if bp["sys_category"] is not None and bp["dia_category"] is not None \
+                and bp["sys_category"] != bp["dia_category"]:
+            text += (f" - systolic is {BP_CATEGORIES[bp['sys_category']][0]}, diastolic is "
+                     f"{BP_CATEGORIES[bp['dia_category']][0]}; the higher category is used")
+        low_bp = any(f.get("vital") in BP_VITALS and f["level"] not in (None, NORMAL)
+                     and f.get("bp_category") is None for f in assess(patient))
+        if bp["category"] == NORMAL_BP and low_bp:
+            text = "Not high (AHA Normal); low BP is checked in the rows above"
+        bp_row = {
+            "Finding": f"BP category (AHA, highest readings): {bp['reading']}",
+            "Normal Range": "<120 / <80 mmHg",
+            "Interpretation": text,
+        }
+        last_bp = max(i for i, r in enumerate(rows) if r["Finding"].startswith("Diastolic BP"))
+        rows.insert(last_bp + 1, bp_row)
     return pd.DataFrame(rows, columns=["Finding", "Normal Range", "Interpretation"])
 
 
@@ -226,18 +349,32 @@ def abnormal_flags(patient):
     """Dict of group -> list of flag strings. Only groups with flags appear.
 
     Example flag: "SpO2 88%: respiratory concern (URGENT)".
+
+    High blood pressure gives ONE flag for the overall AHA category (the higher of
+    systolic and diastolic), e.g. "Blood pressure 140/80 mmHg: High BP Stage 2,
+    cardiovascular concern (warning)". Low BP readings keep their own flags.
     """
     flags = {}
     ventilated = on_ventilator(patient)
     for f in assess(patient):
         if f["level"] in (None, NORMAL):
             continue
+        if f.get("bp_category") is not None:
+            continue  # high BP reading: covered by the single AHA flag below
         unit = f["unit"] if f["unit"] == "%" else (f" {f['unit']}" if f["unit"] else "")
         severity = {WARNING: "warning", URGENT: "URGENT"}[f["level"]]
         text = f"{f['label']} {_fmt(f['value'])}{unit}: {CONCERN[f['group']]} ({severity})"
         if f["short"] == VITALS["resprate"]["name"] and ventilated:
             text = f"{text}. {VENTILATOR_NOTE}"
         flags.setdefault(f["group"], []).append(text)
+    bp = bp_overall(patient)
+    if bp is not None and bp["level"] != NORMAL:
+        severity = "URGENT" if bp["level"] == URGENT else "warning"
+        text = (f"Blood pressure {bp['reading']}: {bp['name']}, "
+                f"{CONCERN[CARDIOVASCULAR]} ({severity})")
+        if bp["category"] == CRISIS:
+            text = f"{text} - {CRISIS_ADVICE}"
+        flags.setdefault(CARDIOVASCULAR, []).append(text)
     return {g: flags[g] for g in GROUP_ORDER if g in flags}
 
 
@@ -369,6 +506,8 @@ def _print_patient(title, patient):
         print(f"  {group}:")
         for item in items:
             print(f"    - {item}")
+    for note in bp_notes(patient):
+        print(f"  Note: {note}")
 
     print()
     print("(3) SUGGESTED NURSING PRIORITIES")
@@ -390,8 +529,8 @@ if __name__ == "__main__":
         "d1_heartrate_min": 68, "d1_heartrate_max": 88,
         "d1_resprate_min": 14, "d1_resprate_max": 18,
         "d1_spo2_min": 97,
-        "d1_sysbp_min": 112, "d1_sysbp_max": 132,
-        "d1_diasbp_min": 68, "d1_diasbp_max": 84,
+        "d1_sysbp_min": 108, "d1_sysbp_max": 118,  # AHA Normal: <120 / <80
+        "d1_diasbp_min": 68, "d1_diasbp_max": 76,
         "gcs_eyes_apache": 4, "gcs_verbal_apache": 5, "gcs_motor_apache": 6,
     }
     abnormal_patient = {
@@ -440,11 +579,16 @@ if __name__ == "__main__":
         ("resprate", 25, URGENT), ("resprate", 11, WARNING), ("resprate", 9, WARNING),
         ("resprate", 8, URGENT),
         ("spo2", 95, NORMAL), ("spo2", 94, WARNING), ("spo2", 92, WARNING), ("spo2", 91, URGENT),
-        ("sysbp", 139, NORMAL), ("sysbp", 140, WARNING), ("sysbp", 179, WARNING),
-        ("sysbp", 180, URGENT), ("sysbp", 100, NORMAL), ("sysbp", 99, WARNING),
-        ("sysbp", 91, WARNING), ("sysbp", 90, URGENT),
-        ("diasbp", 89, NORMAL), ("diasbp", 90, WARNING), ("diasbp", 119, WARNING),
-        ("diasbp", 120, URGENT), ("diasbp", 59, WARNING), ("diasbp", 40, WARNING),
+        # BP high side = AHA (Elevated is a note, so its level stays normal)
+        ("sysbp", 119, NORMAL), ("sysbp", 120, NORMAL), ("sysbp", 129, NORMAL),
+        ("sysbp", 130, WARNING), ("sysbp", 139, WARNING), ("sysbp", 140, WARNING),
+        ("sysbp", 180, WARNING), ("sysbp", 181, URGENT),
+        ("diasbp", 79, NORMAL), ("diasbp", 80, WARNING), ("diasbp", 89, WARNING),
+        ("diasbp", 90, WARNING), ("diasbp", 120, WARNING), ("diasbp", 121, URGENT),
+        # BP low side = unchanged rules
+        ("sysbp", 100, NORMAL), ("sysbp", 99, WARNING), ("sysbp", 91, WARNING),
+        ("sysbp", 90, URGENT),
+        ("diasbp", 60, NORMAL), ("diasbp", 59, WARNING), ("diasbp", 40, WARNING),
         ("diasbp", 39.5, URGENT), ("diasbp", 39, URGENT),
     ]
     failures = 0
@@ -458,6 +602,55 @@ if __name__ == "__main__":
         ok = got == expected
         failures += not ok
         print(f"  {'ok  ' if ok else 'FAIL'} {'gcs':<10} {total:>6} -> {got:<8} (expected {expected})")
+
+    print()
+    print("=" * 78)
+    print("AHA BLOOD PRESSURE CATEGORY CHECKS (systolic/diastolic -> category)")
+    print("=" * 78)
+
+    def bp_patient(systolic, diastolic):
+        return dict(normal_patient, d1_sysbp_min=systolic, d1_sysbp_max=systolic,
+                    d1_diasbp_min=diastolic, d1_diasbp_max=diastolic)
+
+    aha_cases = [
+        (118, 76, "Normal"),
+        (125, 76, "Elevated"),
+        (125, 85, "High BP Stage 1"),      # diastolic is higher -> Stage 1
+        (135, 70, "High BP Stage 1"),
+        (145, 70, "High BP Stage 2"),
+        (125, 95, "High BP Stage 2"),      # diastolic is higher -> Stage 2
+        (140, 80, "High BP Stage 2"),      # systolic is higher -> Stage 2
+        (180, 120, "High BP Stage 2"),     # crisis needs MORE than 180 / 120
+        (181, 80, "Hypertensive crisis"),
+        (150, 121, "Hypertensive crisis"),
+    ]
+    for systolic, diastolic, expected in aha_cases:
+        got = bp_overall(bp_patient(systolic, diastolic))["name"]
+        ok = got == expected
+        failures += not ok
+        print(f"  {'ok  ' if ok else 'FAIL'} {systolic}/{diastolic} -> {got} (expected {expected})")
+
+    def cardio_flags(systolic, diastolic):
+        return abnormal_flags(bp_patient(systolic, diastolic)).get(CARDIOVASCULAR, [])
+
+    elevated = bp_patient(125, 76)
+    stage_1, crisis = cardio_flags(135, 70), cardio_flags(190, 100)
+    flag_cases = [
+        ("Elevated gives NO flag", CARDIOVASCULAR not in abnormal_flags(elevated)),
+        ("Elevated gives a note", len(bp_notes(elevated)) == 1),
+        ("Elevated gets no BP priorities", CARDIOVASCULAR not in nursing_priorities(elevated)),
+        ("Stage 1 gives one warning flag naming the category",
+         len(stage_1) == 1 and "High BP Stage 1" in stage_1[0] and "(warning)" in stage_1[0]),
+        ("crisis flag is URGENT and says consult the physician immediately",
+         len(crisis) == 1 and "(URGENT)" in crisis[0] and CRISIS_ADVICE in crisis[0]),
+        ("Normal BP gives no note", bp_notes(normal_patient) == []),
+    ]
+    for name, ok in flag_cases:
+        failures += not ok
+        print(f"  {'ok  ' if ok else 'FAIL'} {name}")
+    print(f"  Stage 1 flag: {stage_1[0]}")
+    print(f"  Crisis flag : {crisis[0]}")
+    print(f"  Elevated note: {bp_notes(elevated)[0]}")
 
     print()
     print("=" * 78)

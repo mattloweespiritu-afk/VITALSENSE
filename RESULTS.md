@@ -90,9 +90,13 @@ otherwise Low. Risks are shown with two decimals, like the app.
 | 3. Patient 2 after interventions | 2.75% | Low | Lower than patient 2 | PASS |
 
 Abnormal flags (from `clinical_rules.py`; a vital entered as a single reading
-shows as one flag):
+shows as one flag). Updated 2026-11-27 for the American Heart Association (AHA)
+blood pressure categories (section 9). The risks above did not change: the BP
+rules only explain findings, they are not part of the model.
 
-- **Patient 1:** Systolic BP 140 mmHg: cardiovascular concern (warning).
+- **Patient 1:** Blood pressure 140/80 mmHg: High BP Stage 2, cardiovascular
+  concern (warning). Systolic 140 is Stage 2 and diastolic 80 is Stage 1, so the
+  higher category (Stage 2) is used.
 - **Patient 2:**
   - Respiratory: respiratory rate (lowest) 24 /min (warning) and (highest) 30 /min
     (URGENT), both with the ventilator caution; SpO2 86% (URGENT).
@@ -139,3 +143,32 @@ threshold it catches 62 more deaths, at the cost of 753 more false alarms.
 - `02_roc_curves.png`
 - `03_feature_importance.png`
 - `04_calibration.png`
+
+## 9. Blood pressure rules (AHA categories, added 2026-11-27)
+
+`clinical_rules.py` now names the high-BP category of each reading using the
+American Heart Association categories. The model, the 0.07 threshold and the risk
+calculation were not changed.
+
+| Category | Systolic | | Diastolic | Shown as |
+|---|---|---|---|---|
+| Normal | < 120 | and | < 80 | no flag |
+| Elevated | 120-129 | and | < 80 | note, not a flag |
+| High BP Stage 1 | 130-139 | or | 80-89 | warning flag |
+| High BP Stage 2 | >= 140 | or | >= 90 | warning flag |
+| Hypertensive crisis | > 180 | and/or | > 120 | URGENT flag: "consult the physician immediately" |
+
+- The overall category uses the **highest** systolic and diastolic readings. When
+  they fall into different categories, the **higher** category is used.
+- High BP gives **one** flag for the overall category. Low BP readings keep their own
+  flags, and the low-BP rules (systolic < 100 warning, <= 90 URGENT; diastolic < 60
+  warning, < 40 URGENT) are unchanged.
+- Change from before: systolic 130-139 and diastolic 80-89 used to count as normal;
+  they are now a Stage 1 warning. Crisis now needs **more than** 180 / 120 (before:
+  180 / 120 or more).
+- The "normal patient" in the `clinical_rules.py` tests was changed from 132/84 (now
+  Stage 1) to 118/76 (AHA Normal).
+
+Test output (`py -3.13 clinical_rules.py`): all 10 AHA category checks and 6 flag/note
+checks passed, `0 failure(s)`. `py -3.13 test_cases.py`: 3/3 PASS, risks unchanged
+(2.8%, 43.0%, 2.8%).

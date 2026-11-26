@@ -1,12 +1,12 @@
-# Raw and intermediate data: too big for GitHub, and the app does not need them.
-# Re-create them by running the pipeline (see README.md).
+# Patient-level data: NOT uploaded. Re-create it by running the pipeline (see README.md).
+# The app only needs train_stats.json (one number: the training death rate).
 training_v2.csv
 WiDS Datathon 2020 Dictionary.csv
 vitalsense_data.csv
 X_train.csv
 X_test.csv
+y_train.csv
 y_test.csv
-# y_train.csv IS uploaded: app.py reads it to show the training death rate.
 
 # Python / editor clutter
 __pycache__/

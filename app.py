@@ -16,6 +16,7 @@ Run with:  py -3.13 -m streamlit run app.py
 """
 
 import html
+import json
 from datetime import datetime
 
 import pandas as pd
@@ -28,7 +29,7 @@ from vitalsense_core import (
     HISTORY, LIMITS, MIN_AGE, build_row, load_bundle, risk_band, validate,
 )
 
-Y_TRAIN_FILE = "y_train.csv"
+STATS_FILE = "train_stats.json"  # written by preprocess.py: the training death rate
 VITAL_KEYS = ("heartrate", "resprate", "temp", "sysbp", "diasbp")
 
 GCS_EYE = {
@@ -68,6 +69,7 @@ STATUS_STYLE = {
     rules.URGENT: ("URGENT", "#b42318", "#fef3f2", "#fecdca"),
     None: ("Not recorded", "#667085", "#f2f4f7", "#e4e7ec"),
 }
+NOTE_STYLE = ("Note", "#155e75", "#ecfeff", "#a5f3fc")  # AHA "Elevated" BP: a note, not a flag
 SEVERITY_RANK = {None: 0, rules.NORMAL: 1, rules.WARNING: 2, rules.URGENT: 3}
 
 STEPS = ["Assessment", "Diagnosis", "Planning", "Evaluation"]
@@ -84,81 +86,126 @@ TILES = [
 
 GAUGE_MAX = 20  # the gauge runs from 0% to 20%; the big number always shows the true value
 
+# Design tokens: teal theme from .streamlit/config.toml, one typeface (Atkinson
+# Hyperlegible Next, made for legibility), a 4/8 px spacing scale, and a type
+# scale of 0.8125 / 0.875 / 1 / 1.25 / 2.44 rem plus 3.8 rem for the risk number.
+# If the font cannot load (no internet), the browser falls back to Segoe UI / sans-serif.
+FONT_FAMILY = "'Atkinson Hyperlegible Next', 'Segoe UI', system-ui, sans-serif"
 CSS = """
 <style>
-.block-container { padding-top: 1.6rem; }
+@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700;800&display=swap');
+:root {
+    --vs-teal: #0f766e; --vs-teal-deep: #134e4a; --vs-teal-wash: #f0fdfa;
+    --vs-ink: #1f2933; --vs-muted: #52606d; --vs-rule: #dbe3e6; --vs-surface: #ffffff;
+    --vs-s1: 4px; --vs-s2: 8px; --vs-s3: 12px; --vs-s4: 16px; --vs-s5: 24px; --vs-s6: 32px;
+    --vs-font: 'Atkinson Hyperlegible Next', 'Segoe UI', system-ui, sans-serif;
+}
+html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea, button,
+[data-baseweb="select"], [data-testid="stCaptionContainer"] { font-family: var(--vs-font); }
+.block-container { padding-top: var(--vs-s5); }
+
+/* ---- header: a plain teal band; the product name is the only large type */
 .vs-header {
-    background: linear-gradient(120deg, #0f766e 0%, #115e59 100%);
-    color: #ffffff; border-radius: 16px; padding: 20px 26px;
-    display: flex; align-items: center; justify-content: space-between;
-    flex-wrap: wrap; gap: 12px; margin-bottom: 14px;
-    box-shadow: 0 4px 16px rgba(15, 118, 110, 0.25);
+    background: var(--vs-teal-deep); color: #ffffff; border-radius: 12px;
+    padding: var(--vs-s5) var(--vs-s5); margin-bottom: var(--vs-s4);
+    display: flex; align-items: flex-end; justify-content: space-between;
+    flex-wrap: wrap; gap: var(--vs-s3);
 }
-.vs-title { font-size: 2rem; font-weight: 800; letter-spacing: 0.01em; line-height: 1.1; }
-.vs-subtitle { font-size: 0.98rem; opacity: 0.9; margin-top: 2px; }
+.vs-title { font-size: 2.441rem; font-weight: 800; letter-spacing: -0.015em; line-height: 1; }
+.vs-subtitle { font-size: 1rem; color: #ccfbf1; margin-top: var(--vs-s2); }
 .vs-badge {
-    background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.45);
-    border-radius: 999px; padding: 6px 14px; font-size: 0.85rem; font-weight: 600;
-    white-space: nowrap;
+    border: 1px solid #5eead4; color: #ccfbf1; border-radius: 6px;
+    padding: var(--vs-s1) var(--vs-s3); font-size: 0.875rem; font-weight: 600;
 }
-.vs-steps { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+
+/* ---- ADPIE steps: a real sequence, so numbered */
+.vs-steps { display: flex; gap: var(--vs-s2); margin-bottom: var(--vs-s5); flex-wrap: wrap; }
 .vs-step {
-    flex: 1 1 150px; display: flex; align-items: center; gap: 10px;
-    background: #ffffff; border: 1px solid #dbe3e6; border-radius: 12px;
-    padding: 10px 14px; color: #667085; font-weight: 600;
+    flex: 1 1 150px; display: flex; align-items: center; gap: var(--vs-s3);
+    border-bottom: 3px solid var(--vs-rule); padding: var(--vs-s2) var(--vs-s1);
+    color: var(--vs-muted); font-weight: 700; font-size: 1rem;
 }
 .vs-step .num {
     width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center;
-    justify-content: center; font-size: 0.85rem; background: #eef3f3; color: #667085;
+    justify-content: center; font-size: 0.875rem; background: #e6eeee; color: var(--vs-muted);
     flex-shrink: 0;
 }
-.vs-step .sub { font-size: 0.75rem; font-weight: 500; display: block; }
-.vs-step.done { color: #0f766e; }
-.vs-step.done .num { background: #ccfbf1; color: #0f766e; }
-.vs-step.current {
-    background: #f0fdfa; border: 2px solid #0f766e; color: #134e4a;
-    box-shadow: 0 2px 8px rgba(15, 118, 110, 0.15);
-}
-.vs-step.current .num { background: #0f766e; color: #ffffff; }
+.vs-step .sub { font-size: 0.8125rem; font-weight: 400; display: block; }
+.vs-step.done { color: var(--vs-teal); border-bottom-color: #5eead4; }
+.vs-step.done .num { background: #ccfbf1; color: var(--vs-teal); }
+.vs-step.current { color: var(--vs-teal-deep); border-bottom-color: var(--vs-teal); }
+.vs-step.current .num { background: var(--vs-teal); color: #ffffff; }
 
+/* ---- cards: input cards are flat; the results card is the one with a teal edge */
 [class*="st-key-card_"] {
-    background: #ffffff; border: 1px solid #e3e8ec; border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 14px rgba(16, 24, 40, 0.06);
-    padding: 16px 22px 18px 22px;
+    background: var(--vs-surface); border: 1px solid var(--vs-rule); border-radius: 10px;
+    padding: var(--vs-s4) var(--vs-s5) var(--vs-s5) var(--vs-s5);
+}
+.st-key-card_results {
+    border-top: 4px solid var(--vs-teal); border-radius: 12px;
+    box-shadow: 0 6px 24px rgba(19, 78, 74, 0.08);
+}
+[class*="st-key-card_"] .stMarkdown h5 {
+    font-size: 1.25rem !important; font-weight: 700 !important; color: var(--vs-teal-deep);
+    padding: 0 0 var(--vs-s1) 0 !important; letter-spacing: -0.005em;
 }
 .vs-section {
-    color: #0f766e; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em;
-    text-transform: uppercase; margin: 4px 0 2px 0;
+    color: var(--vs-ink); font-size: 1rem; font-weight: 700;
+    border-left: 3px solid var(--vs-teal); padding-left: var(--vs-s2);
+    margin: var(--vs-s5) 0 var(--vs-s1) 0;
 }
 
-.risk-word { font-size: 1.05rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
-.risk-value { font-size: 3.6rem; font-weight: 800; line-height: 1.05; }
-.risk-label { color: #344054; font-size: 0.9rem; }
-.risk-box { text-align: center; border-radius: 12px; padding: 10px 14px 14px 14px; margin-top: -6px; }
+/* ---- the one bold element: the risk readout */
+.vs-legend {
+    display: flex; justify-content: center; gap: var(--vs-s4); flex-wrap: wrap;
+    font-size: 0.8125rem; color: var(--vs-muted); margin: 0 0 var(--vs-s3) 0;
+}
+.vs-legend span { display: inline-flex; align-items: center; gap: var(--vs-s1); }
+.vs-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.risk-box {
+    border-radius: 10px; border-left: 6px solid; padding: var(--vs-s4) var(--vs-s5);
+    display: flex; align-items: baseline; gap: var(--vs-s5); flex-wrap: wrap;
+}
+.risk-value {
+    font-size: 3.815rem; font-weight: 800; line-height: 1; letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+}
+.risk-word { font-size: 1.25rem; font-weight: 800; }
+.risk-label { color: #344054; font-size: 0.875rem; line-height: 1.45; max-width: 34ch; }
 
+/* ---- vital tiles: two rows of three, like a bedside monitor */
 .vs-tiles {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
-    gap: 10px; margin: 6px 0 14px 0;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--vs-s2); margin: var(--vs-s2) 0 var(--vs-s4) 0;
 }
-.vs-tile { border-radius: 12px; padding: 10px 12px; border: 1px solid; border-left-width: 5px; }
-.vs-tile .t-name { font-size: 0.78rem; font-weight: 700; color: #344054; }
-.vs-tile .t-value { font-size: 1.25rem; font-weight: 800; color: #1f2933; line-height: 1.25; }
-.vs-tile .t-unit { font-size: 0.75rem; font-weight: 500; color: #667085; }
-.vs-tile .t-status { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.03em; }
-.vs-tile .t-note { font-size: 0.7rem; color: #667085; }
+@media (max-width: 640px) { .vs-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.vs-tile {
+    border-radius: 8px; padding: var(--vs-s3); border: 1px solid; border-left-width: 4px;
+    min-width: 0;
+}
+.vs-tile .t-name { font-size: 0.8125rem; font-weight: 700; color: var(--vs-muted); }
+.vs-tile .t-value {
+    font-size: 1.375rem; font-weight: 800; color: var(--vs-ink); line-height: 1.2;
+    font-variant-numeric: tabular-nums; margin: var(--vs-s1) 0; overflow-wrap: anywhere;
+}
+.vs-tile .t-unit { font-size: 0.8125rem; font-weight: 400; color: var(--vs-muted); }
+.vs-tile .t-status { font-size: 0.875rem; font-weight: 800; }
+.vs-tile .t-note { font-size: 0.8125rem; color: var(--vs-muted); }
 
-.vs-group { font-weight: 700; color: #1f2933; margin: 10px 0 6px 0; }
+/* ---- flags and notes */
+.vs-group { font-weight: 700; color: var(--vs-ink); font-size: 0.9375rem; margin: var(--vs-s3) 0 var(--vs-s2) 0; }
 .vs-flag {
-    display: flex; gap: 8px; align-items: flex-start; border-radius: 10px;
-    padding: 7px 10px; margin-bottom: 6px; border: 1px solid; font-size: 0.9rem;
+    display: flex; gap: var(--vs-s2); align-items: flex-start; border-radius: 8px;
+    padding: var(--vs-s2) var(--vs-s3); margin-bottom: var(--vs-s2); border: 1px solid;
+    font-size: 0.9375rem; line-height: 1.45;
 }
 .vs-pill {
-    border-radius: 999px; padding: 1px 9px; font-size: 0.72rem; font-weight: 800;
+    border-radius: 4px; padding: 1px var(--vs-s2); font-size: 0.8125rem; font-weight: 800;
     color: #ffffff; white-space: nowrap; margin-top: 1px;
 }
 .vs-info {
-    background: #f0fdfa; border: 1px solid #99f6e4; color: #134e4a;
-    border-radius: 10px; padding: 14px 18px;
+    background: var(--vs-teal-wash); border: 1px solid #99f6e4; color: var(--vs-teal-deep);
+    border-radius: 8px; padding: var(--vs-s4) var(--vs-s5); font-size: 1rem;
 }
 </style>
 """
@@ -185,8 +232,8 @@ def load_model():
 
 @st.cache_data
 def load_train_death_rate():
-    y_train = pd.read_csv(Y_TRAIN_FILE).squeeze("columns")
-    return float(y_train.mean())
+    with open(STATS_FILE, encoding="utf-8") as handle:
+        return float(json.load(handle)["train_death_rate"])
 
 
 def number(label, key, low, high, step=1.0, fmt="%.0f"):
@@ -250,7 +297,11 @@ def step_indicator(current):
 
 
 def risk_gauge(risk, threshold):
-    """Semicircle gauge with Low / Moderate / High zones at threshold/2 and threshold."""
+    """Semicircle gauge with Low / Moderate / High zones at threshold/2 and threshold.
+
+    Only four ticks (0, the two cut-offs, the end) so no two labels sit close
+    together, and the zone names are drawn below the chart (gauge_legend), not on it.
+    """
     moderate_cut, high_cut = threshold / 2 * 100, threshold * 100
     shown = min(risk * 100, GAUGE_MAX)
     ink = BAND_STYLE[risk_band(risk, threshold)][0]
@@ -261,10 +312,10 @@ def risk_gauge(risk, threshold):
             "shape": "angular",
             "axis": {
                 "range": [0, GAUGE_MAX],
-                "tickvals": [0, moderate_cut, high_cut, 10, 15, GAUGE_MAX],
-                "ticktext": ["0%", f"{moderate_cut:g}%", f"{high_cut:g}%", "10%", "15%",
-                             f"{GAUGE_MAX}%+"],
-                "tickfont": {"size": 12, "color": "#475467"},
+                "tickvals": [0, moderate_cut, high_cut, GAUGE_MAX],
+                "ticktext": ["0%", f"{moderate_cut:g}%", f"{high_cut:g}%", f"{GAUGE_MAX}%+"],
+                "tickfont": {"size": 13, "color": "#475467", "family": FONT_FAMILY},
+                "ticklen": 6,
             },
             "bar": {"color": ink, "thickness": 0.28},
             "bgcolor": "#ffffff",
@@ -277,19 +328,29 @@ def risk_gauge(risk, threshold):
             "threshold": {"line": {"color": "#1f2933", "width": 4}, "thickness": 0.9, "value": shown},
         },
     ))
-    for x, text, colour in [(0.17, "LOW", "#067647"), (0.5, "MODERATE", "#8a6100"),
-                            (0.83, "HIGH", "#b42318")]:
-        fig.add_annotation(x=x, y=-0.08, text=f"<b>{text}</b>", showarrow=False,
-                           font={"size": 11, "color": colour}, xref="paper", yref="paper")
-    fig.update_layout(height=220, margin={"l": 30, "r": 30, "t": 20, "b": 25},
-                      paper_bgcolor="rgba(0,0,0,0)")
+    fig.update_layout(height=200, margin={"l": 44, "r": 44, "t": 24, "b": 8},
+                      paper_bgcolor="rgba(0,0,0,0)", font={"family": FONT_FAMILY})
     return fig
+
+
+def gauge_legend(threshold):
+    """Zone names under the gauge, as page text so they can never overlap the ticks."""
+    zones = [("Low", f"below {threshold / 2:.1%}", "#d1fadf", "#067647"),
+             ("Moderate", f"{threshold / 2:.1%} to {threshold:.1%}", "#fef0c7", "#8a6100"),
+             ("High", f"{threshold:.1%} or more", "#fee4e2", "#b42318")]
+    items = "".join(
+        f'<span><i style="background:{fill};border:1px solid {ink};"></i>'
+        f'<b style="color:{ink};">{name}</b> {html.escape(text)}</span>'
+        for name, text, fill, ink in zones
+    )
+    return f'<div class="vs-legend">{items}</div>'
 
 
 def vital_tiles(patient):
     """One tile per vital: worst status of its readings, coloured and written in words."""
     findings = rules.assess(patient)
     ventilated = rules.on_ventilator(patient)
+    bp = rules.bp_overall(patient)
     tiles = []
     for short, name, vitals, unit in TILES:
         if vitals is None:
@@ -315,6 +376,17 @@ def vital_tiles(patient):
             unit_text = unit
         word, ink, background, border = STATUS_STYLE[level]
         note = "on ventilator" if short == "RR" and ventilated else name
+        if short == "BP" and bp is not None:
+            low_bp = any(f["level"] not in (None, rules.NORMAL) and f.get("bp_category") is None
+                         for f in group)
+            if bp["category"] == rules.ELEVATED_BP and level == rules.NORMAL:
+                word, ink, background, border = NOTE_STYLE
+                word = "Elevated"
+                note = "AHA Elevated (note)"
+            elif bp["category"] > rules.NORMAL_BP:
+                note = f"AHA {bp['name']}"
+            else:
+                note = "Low BP reading" if low_bp else "AHA Normal"
         tiles.append(
             f'<div class="vs-tile" style="background:{background};border-color:{border};'
             f'border-left-color:{ink};">'
@@ -342,25 +414,44 @@ def flag_badges(flags):
     return "".join(parts)
 
 
+def note_badges(notes):
+    """Notes that are not flags (AHA 'Elevated' blood pressure)."""
+    word, ink, background, border = NOTE_STYLE
+    return "".join(
+        f'<div class="vs-flag" style="background:{background};border-color:{border};">'
+        f'<span class="vs-pill" style="background:{ink};">{word}</span>'
+        f'<span>{html.escape(note)}</span></div>'
+        for note in notes
+    )
+
+
 def evaluation_chart(baseline, result, threshold):
-    """Two bars: baseline risk and new risk, with the band cut-offs as dashed lines."""
-    labels = [f"Baseline ({baseline['time']})", f"Now ({result['time']})"]
+    """Two bars: baseline risk and new risk, with the band cut-offs as dashed lines.
+
+    The cut-off labels sit in the right margin, OUTSIDE the bars, and "High" is
+    drawn just above its line while "Moderate" is drawn just below its line, so
+    the two labels cannot overlap even when the lines are close together.
+    """
+    labels = [f"Baseline<br>{baseline['time']}", f"Now<br>{result['time']}"]
     risks = [baseline["risk"] * 100, result["risk"] * 100]
     colours = [BAND_STYLE[baseline["band"]][0], BAND_STYLE[result["band"]][0]]
     fig = go.Figure(go.Bar(
-        x=labels, y=risks, marker_color=colours, width=0.5,
-        text=[f"{r:.1f}%" for r in risks], textposition="outside",
-        textfont={"size": 14, "color": "#1f2933"},
+        x=labels, y=risks, marker_color=colours, width=0.45,
+        text=[f"{r:.1f}%" for r in risks], textposition="outside", cliponaxis=False,
+        textfont={"size": 15, "color": "#1f2933", "family": FONT_FAMILY},
     ))
-    for cut, text, colour in [(threshold * 100, "High", "#b42318"),
-                              (threshold / 2 * 100, "Moderate", "#8a6100")]:
-        fig.add_hline(y=cut, line_dash="dash", line_color=colour, line_width=1.5,
-                      annotation_text=f"{text} from {cut:g}%", annotation_position="top right",
-                      annotation_font_color=colour)
-    top = max(risks + [threshold * 100]) * 1.25
+    for cut, text, colour, anchor in [(threshold * 100, "High", "#b42318", "bottom"),
+                                      (threshold / 2 * 100, "Moderate", "#8a6100", "top")]:
+        fig.add_hline(y=cut, line_dash="dash", line_color=colour, line_width=1.5)
+        fig.add_annotation(x=1, xref="paper", xanchor="left", xshift=6,
+                           y=cut, yref="y", yanchor=anchor, showarrow=False,
+                           text=f"<b>{text}</b> {cut:g}%",
+                           font={"size": 12, "color": colour, "family": FONT_FAMILY})
+    top = max(risks + [threshold * 100]) * 1.3
     fig.update_layout(
-        height=260, margin={"l": 10, "r": 10, "t": 10, "b": 10},
+        height=280, margin={"l": 10, "r": 110, "t": 16, "b": 10},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font={"family": FONT_FAMILY, "color": "#344054"},
         yaxis={"title": "Predicted risk (%)", "range": [0, top], "gridcolor": "#eef2f4"},
         showlegend=False,
     )
@@ -416,6 +507,8 @@ def summary_text(result, threshold, baseline):
     for group, items in result["flags"].items():
         lines.append(f"    {group}:")
         lines += [f"      - {item}" for item in items]
+    for note in result.get("notes", []):
+        lines.append(f"    Note: {note}")
 
     lines += ["", "PLANNING - SUGGESTED NURSING PRIORITIES"]
     if not result["priorities"]:
@@ -453,9 +546,8 @@ st.markdown(CSS, unsafe_allow_html=True)
 st.markdown(
     '<div class="vs-header"><div>'
     '<div class="vs-title">VitalSense</div>'
-    '<div class="vs-subtitle">Patient Deterioration Risk Assessment &middot; '
-    "bedside nursing data</div></div>"
-    '<div class="vs-badge">Adults 18+ &middot; Decision support only</div></div>',
+    '<div class="vs-subtitle">Deterioration risk from the bedside nursing assessment</div></div>'
+    '<div class="vs-badge">Adults 18+, decision support only</div></div>',
     unsafe_allow_html=True,
 )
 steps_slot = st.empty()  # filled at the end, once we know which step we are on
@@ -530,17 +622,17 @@ with left:
 
     with st.container(key="card_gcs"):
         card_title("psychology", "Neurological - Glasgow Coma Scale")
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            inputs["gcs_eye"] = st.selectbox("Eye (1-4)", list(GCS_EYE), format_func=GCS_EYE.get, key="gcs_eye")
-        with c2:
-            inputs["gcs_verbal"] = st.selectbox(
-                "Verbal (1-5)", list(GCS_VERBAL), format_func=GCS_VERBAL.get, key="gcs_verbal"
-            )
-        with c3:
-            inputs["gcs_motor"] = st.selectbox(
-                "Motor (1-6)", list(GCS_MOTOR), format_func=GCS_MOTOR.get, key="gcs_motor"
-            )
+        # One select per row (full width) so long options like
+        # "4 - Opens spontaneously" are never cut off.
+        inputs["gcs_eye"] = st.selectbox(
+            "Eye opening (1-4)", list(GCS_EYE), format_func=GCS_EYE.get, key="gcs_eye"
+        )
+        inputs["gcs_verbal"] = st.selectbox(
+            "Verbal response (1-5)", list(GCS_VERBAL), format_func=GCS_VERBAL.get, key="gcs_verbal"
+        )
+        inputs["gcs_motor"] = st.selectbox(
+            "Motor response (1-6)", list(GCS_MOTOR), format_func=GCS_MOTOR.get, key="gcs_motor"
+        )
         gcs_parts = [inputs["gcs_eye"], inputs["gcs_verbal"], inputs["gcs_motor"]]
         if all(p is not None for p in gcs_parts):
             st.markdown(f"GCS total: **{sum(gcs_parts)} / 15**")
@@ -582,6 +674,7 @@ if assess_clicked:
             "inputs": {**inputs, "history": dict(inputs["history"])},
             "table": rules.vital_signs_table(patient),
             "flags": rules.abnormal_flags(patient),
+            "notes": rules.bp_notes(patient),
             "priorities": rules.nursing_priorities(patient),
             "time": now.strftime("%H:%M:%S"),
             "stamp": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -595,8 +688,8 @@ with right, st.container(key="card_results"):
     if result is None:
         if not st.session_state.get("errors"):
             st.markdown(
-                '<div class="vs-info">Fill in the assessment (or load a demo patient from the '
-                "sidebar) and press <b>Assess Patient</b>.</div>",
+                '<div class="vs-info">Fill in the assessment, or load a demo patient from the '
+                "sidebar, then press <b>Assess Patient</b>.</div>",
                 unsafe_allow_html=True,
             )
     else:
@@ -608,13 +701,14 @@ with right, st.container(key="card_results"):
         st.caption(f"Assessed at {result['time']}")
         st.plotly_chart(risk_gauge(risk, threshold), width="stretch",
                         config={"displayModeBar": False, "staticPlot": True})
+        st.markdown(gauge_legend(threshold), unsafe_allow_html=True)
         alarm = "At or above the alarm threshold" if result["at_risk"] else "Below the alarm threshold"
         st.markdown(
-            f'<div class="risk-box" style="background:{background};">'
-            f'<div class="risk-word" style="color:{ink};">{band} risk</div>'
+            f'<div class="risk-box" style="background:{background};border-left-color:{ink};">'
             f'<div class="risk-value" style="color:{ink};">{risk:.2%}</div>'
-            '<div class="risk-label">predicted risk of critical deterioration (hospital death)'
-            f"<br><b>{alarm} ({threshold:.0%})</b></div></div>",
+            f'<div><div class="risk-word" style="color:{ink};">{band} risk</div>'
+            '<div class="risk-label">Predicted risk of critical deterioration (hospital death).'
+            f"<br><b>{alarm} ({threshold:.0%}).</b></div></div></div>",
             unsafe_allow_html=True,
         )
         if risk * 100 > GAUGE_MAX:
@@ -630,6 +724,9 @@ with right, st.container(key="card_results"):
             st.dataframe(result["table"], hide_index=True, width="stretch")
 
         section_label("Abnormal findings")
+        notes = result.get("notes", [])
+        if notes:
+            st.markdown(note_badges(notes), unsafe_allow_html=True)
         if not result["flags"]:
             st.markdown(
                 '<div class="vs-flag" style="background:#ecfdf3;border-color:#abefc6;">'

@@ -9,6 +9,8 @@ set) and ships inside the saved model file for the GUI.
 Run with:  python preprocess.py
 """
 
+import json
+
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
@@ -20,6 +22,7 @@ TARGET = "hospital_death"
 GENDER_MAP = {"M": 1, "F": 0}
 TEST_SIZE = 0.20
 RANDOM_STATE = 42
+STATS_FILE = "train_stats.json"  # training death rate for the app (train data only)
 
 print("=" * 60)
 print("STEP 1: LOADING")
@@ -97,6 +100,18 @@ y_train.to_frame().to_csv("y_train.csv", index=False)
 y_test.to_frame().to_csv("y_test.csv", index=False)
 for filename in ["X_train.csv", "X_test.csv", "y_train.csv", "y_test.csv"]:
     print(f"  saved {filename}")
+
+# The app shows "N x the average risk". It only needs ONE number, the training
+# death rate, so it is saved here in a tiny file. The app then does not need
+# the patient-level CSVs (which are not uploaded to GitHub).
+train_stats = {
+    "train_death_rate": float(y_train.mean()),
+    "train_rows": int(len(y_train)),
+    "train_deaths": int(y_train.sum()),
+}
+with open(STATS_FILE, "w", encoding="utf-8") as handle:
+    json.dump(train_stats, handle, indent=2)
+print(f"  saved {STATS_FILE}: {train_stats}")
 
 print()
 print("Missing values were NOT filled: SimpleImputer(median) goes inside the")

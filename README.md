@@ -49,7 +49,7 @@ Run each command from the project folder.
 | # | Command | What it does | Output |
 |---|---|---|---|
 | 1 | `py -3.13 select_features.py` | Keeps the bedside columns and removes patients under 18 | `vitalsense_data.csv` |
-| 2 | `py -3.13 preprocess.py` | 80/20 stratified train/test split (`random_state=42`) | `X_train.csv`, `X_test.csv`, `y_train.csv`, `y_test.csv` |
+| 2 | `py -3.13 preprocess.py` | 80/20 stratified train/test split (`random_state=42`) | `X_train.csv`, `X_test.csv`, `y_train.csv`, `y_test.csv`, `train_stats.json` (training death rate for the app) |
 | 3 | `py -3.13 train_model.py` | Compares logistic regression and random forest with 5-fold CV on the training set, calibrates the winner, tunes the threshold on training data only | `vitalsense_model.joblib`, `feature_columns.json` |
 | 4 | `py -3.13 evaluate.py` | Scores the untouched test set and draws the slide charts | `charts/` folder |
 
