@@ -270,15 +270,37 @@ def form_state(inputs):
     return state
 
 
-def fill_form(inputs):
-    """Button callback: put values in the form and clear the old result.
+# ---------------------------------------------------------------- Evaluation state
+# st.session_state holds two results:
+#   "current"  - the latest assessment (replaced by every Assess Patient click)
+#   "baseline" - a saved copy of an earlier "current" (only Clear baseline removes it)
+# Each has a unique "id", so we can tell a NEW assessment from the saved one.
 
-    The baseline is kept, so you can: load unstable -> assess -> save baseline
-    -> load after interventions -> assess -> see the Evaluation.
+def fill_form(inputs):
+    """Demo-patient button callback: put values in the form.
+
+    The old "current" result is removed (it belonged to the old form values),
+    but "baseline" is NEVER touched here, so you can: load unstable -> assess ->
+    save baseline -> load after interventions -> assess -> see the comparison.
     """
     st.session_state.update(form_state(inputs))
-    st.session_state.pop("result", None)
+    st.session_state.pop("current", None)
     st.session_state["errors"] = []
+
+
+def save_baseline():
+    """'Save as baseline' callback. Runs BEFORE the page is redrawn, so the
+    Evaluation section shows the saved baseline on the same click."""
+    current = st.session_state.get("current")
+    if current is not None:
+        st.session_state["baseline"] = {
+            key: current[key] for key in ("id", "risk", "band", "time", "inputs")
+        }
+
+
+def clear_baseline():
+    """'Clear baseline' callback: the only place the baseline is removed."""
+    st.session_state.pop("baseline", None)
 
 
 # ---------------------------------------------------------------- results pieces
@@ -425,16 +447,19 @@ def note_badges(notes):
     )
 
 
-def evaluation_chart(baseline, result, threshold):
-    """Two bars: baseline risk and new risk, with the band cut-offs as dashed lines.
+def evaluation_chart(baseline, current, threshold):
+    """Bars for the baseline (and the new assessment, if given), with the band
+    cut-offs as dashed lines.
 
+    current=None draws ONE bar (just after saving the baseline); otherwise two bars.
     The cut-off labels sit in the right margin, OUTSIDE the bars, and "High" is
     drawn just above its line while "Moderate" is drawn just below its line, so
     the two labels cannot overlap even when the lines are close together.
     """
-    labels = [f"Baseline<br>{baseline['time']}", f"Now<br>{result['time']}"]
-    risks = [baseline["risk"] * 100, result["risk"] * 100]
-    colours = [BAND_STYLE[baseline["band"]][0], BAND_STYLE[result["band"]][0]]
+    shown = [("Baseline", baseline)] + ([("Now", current)] if current is not None else [])
+    labels = [f"{name}<br>{item['time']}" for name, item in shown]
+    risks = [item["risk"] * 100 for _, item in shown]
+    colours = [BAND_STYLE[item["band"]][0] for _, item in shown]
     fig = go.Figure(go.Bar(
         x=labels, y=risks, marker_color=colours, width=0.45,
         text=[f"{r:.1f}%" for r in risks], textposition="outside", cliponaxis=False,
@@ -456,6 +481,38 @@ def evaluation_chart(baseline, result, threshold):
         showlegend=False,
     )
     return fig
+
+
+def evaluation_state(baseline, current):
+    """Which Evaluation view to show.
+
+    "none"     no baseline saved yet
+    "saved"    the baseline IS the current assessment (just saved): one bar + note
+    "compare"  a NEW assessment since the baseline (different id): two bars + verdict
+    """
+    if baseline is None:
+        return "none"
+    if current is None or baseline["id"] == current["id"]:
+        return "saved"
+    return "compare"
+
+
+# Evaluation message boxes: teal theme (not Streamlit's blue st.info).
+EVAL_STYLE = {
+    "teal": ("#134e4a", "#f0fdfa", "#99f6e4"),
+    "Improved": ("#067647", "#ecfdf3", "#abefc6"),
+    "Worsened": ("#b42318", "#fef3f2", "#fecdca"),
+    "Unchanged": ("#134e4a", "#f0fdfa", "#99f6e4"),
+}
+
+
+def eval_note(style, html_text):
+    ink, background, border = EVAL_STYLE[style]
+    st.markdown(
+        f'<div class="vs-flag" style="background:{background};border-color:{border};'
+        f'color:{ink};">{html_text}</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def summary_text(result, threshold, baseline):
@@ -519,7 +576,7 @@ def summary_text(result, threshold, baseline):
         lines.append(f"  {group}:")
         lines += [f"    - {item}" for item in items]
 
-    if baseline is not None and baseline["id"] != result["id"]:
+    if evaluation_state(baseline, result) == "compare":
         change = result["risk"] - baseline["risk"]
         lines += [
             "",
@@ -533,11 +590,10 @@ def summary_text(result, threshold, baseline):
 
 
 def evaluation_verdict(change):
+    """Improved / Worsened / Unchanged (less than 0.1 percentage point = Unchanged)."""
     if abs(change) < 0.001:
-        return "Unchanged", st.info
-    if change < 0:
-        return "Improved", st.success
-    return "Worsened", st.warning
+        return "Unchanged"
+    return "Improved" if change < 0 else "Worsened"
 
 
 # ================================================================ page
@@ -655,17 +711,17 @@ if assess_clicked:
     errors = validate(inputs)
     if errors:
         st.session_state["errors"] = errors
-        st.session_state.pop("result", None)
+        st.session_state.pop("current", None)  # never touches "baseline"
     else:
         st.session_state["errors"] = []
         row = build_row(inputs, feature_columns)
         risk = float(pipeline.predict_proba(row)[0, death_index])
         patient = {c: (None if pd.isna(v) else v) for c, v in row.iloc[0].items()}
         now = datetime.now()
-        # Each assessment gets its own number, so Evaluation can tell a re-assessment
-        # from the baseline even if both happen within the same second.
+        # Every click gets a NEW id, so Evaluation can tell a re-assessment from the
+        # baseline even if both happen within the same second. "baseline" is not touched.
         st.session_state["assessment_count"] = st.session_state.get("assessment_count", 0) + 1
-        st.session_state["result"] = {
+        st.session_state["current"] = {
             "id": st.session_state["assessment_count"],
             "risk": risk,
             "band": risk_band(risk, threshold),
@@ -684,12 +740,20 @@ with right, st.container(key="card_results"):
     for message in st.session_state.get("errors", []):
         st.error(message)
 
-    result = st.session_state.get("result")
+    # By now every state change for this click is done: the button callbacks ran
+    # before the script, and Assess Patient ran just above. So everything drawn
+    # below reflects THIS click, never the previous one.
+    result = st.session_state.get("current")
+    saved = st.session_state.get("baseline")
     if result is None:
         if not st.session_state.get("errors"):
+            waiting = (
+                f" A baseline is saved ({saved['risk']:.1%}, {html.escape(saved['band'])}); "
+                "assess again to compare." if saved is not None else ""
+            )
             st.markdown(
                 '<div class="vs-info">Fill in the assessment, or load a demo patient from the '
-                "sidebar, then press <b>Assess Patient</b>.</div>",
+                f"sidebar, then press <b>Assess Patient</b>.{waiting}</div>",
                 unsafe_allow_html=True,
             )
     else:
@@ -753,39 +817,41 @@ with right, st.container(key="card_results"):
         st.divider()
         card_title("compare_arrows", "Evaluation")
         baseline = st.session_state.get("baseline")
-        if baseline is not None and baseline["id"] != result["id"]:
-            change = risk - baseline["risk"]
-            verdict, show = evaluation_verdict(change)
-            direction = "down" if change < 0 else "up"
-            words = (
-                "no meaningful change" if verdict == "Unchanged"
-                else f"risk went {direction} by {abs(change) * 100:.1f} percentage points"
-            )
-            show(
-                f"**{verdict}:** {words}. Baseline {baseline['risk']:.1%} ({baseline['band']}) "
-                f"-> now {risk:.1%} ({band})."
-            )
-            st.plotly_chart(evaluation_chart(baseline, result, threshold), width="stretch",
-                            config={"displayModeBar": False, "staticPlot": True})
-        elif baseline is not None:
-            st.info(f"Baseline saved: {baseline['risk']:.2%} ({baseline['band']}) at "
-                    f"{baseline['time']}. Change the form after interventions and assess again "
-                    "to compare.")
-        else:
-            st.caption("Save this result as a baseline, then re-assess after interventions.")
+        view = evaluation_state(baseline, result)
+        with st.container(key="evaluation"):
+            if view == "compare":
+                change = risk - baseline["risk"]
+                verdict = evaluation_verdict(change)
+                direction = "down" if change < 0 else "up"
+                words = (
+                    "no meaningful change" if verdict == "Unchanged"
+                    else f"risk went {direction} by {abs(change) * 100:.1f} percentage points"
+                )
+                if baseline["inputs"] == result["inputs"]:
+                    words += " (same inputs as the baseline: change the vitals to compare)"
+                eval_note(verdict,
+                          f"<b>{verdict}:</b> {words}. Baseline {baseline['risk']:.1%} "
+                          f"({baseline['band']}) &rarr; now {risk:.1%} ({band}).")
+                st.plotly_chart(evaluation_chart(baseline, result, threshold), width="stretch",
+                                config={"displayModeBar": False, "staticPlot": True},
+                                key="evaluation_chart")
+            elif view == "saved":
+                eval_note("teal", "Baseline saved: update the vitals and press "
+                                  "<b>Assess Patient</b> to compare.")
+                st.plotly_chart(evaluation_chart(baseline, None, threshold), width="stretch",
+                                config={"displayModeBar": False, "staticPlot": True},
+                                key="evaluation_chart")
+            else:
+                st.caption("Save this result as a baseline, then re-assess after interventions.")
 
         b1, b2 = st.columns(2)
         with b1:
-            if st.button("Save as baseline", icon=":material/bookmark:", width="stretch"):
-                st.session_state["baseline"] = {
-                    "id": result["id"], "risk": risk, "band": band, "time": result["time"],
-                }
-                st.rerun()
+            st.button("Save as baseline", icon=":material/bookmark:", width="stretch",
+                      on_click=save_baseline)
         with b2:
-            if baseline is not None and st.button("Clear baseline", icon=":material/close:",
-                                                  width="stretch"):
-                st.session_state.pop("baseline", None)
-                st.rerun()
+            if baseline is not None:
+                st.button("Clear baseline", icon=":material/close:", width="stretch",
+                          on_click=clear_baseline)
 
         st.divider()
         st.download_button(
@@ -796,7 +862,7 @@ with right, st.container(key="card_results"):
         )
 
 # ---------------- step indicator (drawn last, shown at the top)
-result = st.session_state.get("result")
+result = st.session_state.get("current")
 if result is None:
     current_step = 0
 elif st.session_state.get("baseline") is not None:
