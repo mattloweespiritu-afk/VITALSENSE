@@ -17,3 +17,7 @@ __pycache__/
 .streamlit/secrets.toml
 .env
 *.env
+
+# Local tool files (kept on laptop, not uploaded)
+CLAUDE.md
+.claude/
