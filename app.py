@@ -84,6 +84,24 @@ TILES = [
     ("GCS", "Glasgow Coma Scale", None, "/ 15"),
 ]
 
+# The nursing story behind VitalSense: "she said she was okay, no dizziness,
+# but her BP was 160/100". Demo values only, not a real patient.
+FEELS_FINE_DEMO = test_cases.make_inputs(
+    age=62, gender="Female",
+    temp_highest=36.8, heartrate_highest=88, resprate_highest=18, spo2_lowest=97,
+    sysbp_highest=160, diasbp_highest=100,
+    gcs_eye=4, gcs_verbal=5, gcs_motor=6,
+)
+FEELS_FINE_DEMO["nursing"] = {
+    "feels": rules.FEELS_FINE, "symptoms": [], "pain": None,
+    "skin": "Normal (warm, dry, pink)", "cap_refill": "2 seconds or less",
+    "family_history": ["Hypertension", "Stroke"], "complaint": "Says she is okay, no dizziness.",
+}
+EMPTY_NURSING = {
+    "feels": "Not asked", "symptoms": [], "pain": None, "skin": "Not assessed",
+    "cap_refill": "Not assessed", "family_history": [], "complaint": "",
+}
+
 GAUGE_MAX = 20  # the gauge runs from 0% to 20%; the big number always shows the true value
 
 # Design tokens: teal theme from .streamlit/config.toml, one typeface (Atkinson
@@ -174,6 +192,7 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 .risk-for { font-weight: 700; color: var(--vs-ink); font-size: 1rem; margin: var(--vs-s3) 0 var(--vs-s2) 0; }
 .vs-watch { background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 10px 14px; color: #134e4a; font-size: 0.9375rem; }
 .vs-watch ul { margin: 0; padding-left: 1.1rem; }
+.vs-alert { background: #fef3f2; border: 1px solid #fecdca; border-left: 6px solid #b42318; border-radius: 10px; padding: 10px 14px; color: #7a271a; font-size: 0.9375rem; margin: var(--vs-s3) 0; }
 .risk-label { color: #344054; font-size: 0.875rem; line-height: 1.45; max-width: 34ch; }
 
 /* ---- vital tiles: two rows of three, like a bedside monitor */
@@ -270,6 +289,13 @@ def form_state(inputs):
         state[f"{vital}_lo"] = num(inputs[f"{vital}_lowest"])
     for column in HISTORY.values():
         state[f"hx_{column}"] = bool(inputs["history"][column])
+    nursing = {**EMPTY_NURSING, **inputs.get("nursing", {})}
+    state.update({
+        "nx_feels": nursing["feels"], "nx_symptoms": list(nursing["symptoms"]),
+        "nx_pain": num(nursing["pain"]), "nx_skin": nursing["skin"],
+        "nx_cap": nursing["cap_refill"], "nx_family": list(nursing["family_history"]),
+        "nx_complaint": nursing["complaint"],
+    })
     return state
 
 
@@ -552,6 +578,17 @@ def summary_text(result, threshold, baseline):
     ]
     ticked = [label for label, column in HISTORY.items() if inputs["history"][column]]
     lines.append(f"  Medical history: {', '.join(ticked) if ticked else 'none ticked'}")
+    nx = inputs.get("nursing", {})
+    if nx:
+        lines += [
+            "  Nursing assessment (not used by the AI):",
+            f"    Patient says: {nx.get('feels', 'Not asked')}"
+            + (f' - "{nx["complaint"]}"' if nx.get("complaint") else ""),
+            f"    Symptoms: {', '.join(nx.get('symptoms') or []) or 'none'}",
+            f"    Pain score: {show(nx.get('pain'), '/10')}",
+            f"    Skin: {nx.get('skin', 'Not assessed')}; capillary refill: {nx.get('cap_refill', 'Not assessed')}",
+            f"    Family history: {', '.join(nx.get('family_history') or []) or 'none'}",
+        ]
 
     lines += [
         "",
@@ -569,6 +606,16 @@ def summary_text(result, threshold, baseline):
         lines += [f"      - {item}" for item in items]
     for note in result.get("notes", []):
         lines.append(f"    Note: {note}")
+
+    if result.get("alert"):
+        lines += ["", f"ALERT: {result['alert']}"]
+    lines += ["", "SUGGESTED NURSING DIAGNOSES"]
+    for d in result.get("diagnoses", []):
+        lines.append(f"  - {d['label']}" + (f" related to {', '.join(d['cues'])}" if d["cues"] else ""))
+    if result.get("diagnoses"):
+        lines.append(f"  {rules.DIAGNOSIS_DISCLAIMER}")
+    else:
+        lines.append("  None suggested by the findings.")
 
     lines += ["", "WATCH FOR AND PREVENT"]
     watch = result.get("watch", [])
@@ -633,6 +680,9 @@ with st.sidebar:
               on_click=fill_form, args=(test_cases.unstable,))
     st.button("Load after interventions", icon=":material/healing:", width="stretch",
               on_click=fill_form, args=(test_cases.after,))
+    st.button("Load 'I feel fine' patient", icon=":material/sentiment_satisfied:", width="stretch",
+              on_click=fill_form, args=(FEELS_FINE_DEMO,),
+              help="The nursing story behind VitalSense: says she is okay, but BP is 160/100.")
     st.divider()
     st.button("Clear form", icon=":material/restart_alt:", width="stretch",
               on_click=fill_form, args=(test_cases.make_inputs(),))
@@ -712,12 +762,42 @@ with left:
             with (c1 if i % 2 == 0 else c2):
                 inputs["history"][column] = st.checkbox(label, key=f"hx_{column}")
 
+    with st.container(key="card_nursing"):
+        card_title("clinical_notes", "Nursing assessment")
+        st.caption("Subjective data, physical assessment and family history. "
+                   "Used for flags, nursing diagnoses and the care plan, NOT by the AI model "
+                   "(the training data does not include them).")
+        nursing = {}
+        nursing["feels"] = st.radio("How does the patient say they feel?", rules.FEELS_OPTIONS,
+                                    key="nx_feels", horizontal=True)
+        nursing["complaint"] = st.text_input("Patient's own words (optional)", key="nx_complaint",
+                                             placeholder='e.g. "I\'m okay, just tired"')
+        nursing["symptoms"] = st.multiselect("Symptoms the patient reports or you observe",
+                                             rules.SYMPTOM_OPTIONS, key="nx_symptoms",
+                                             placeholder="None")
+        c1, c2 = st.columns(2)
+        with c1:
+            nursing["pain"] = st.number_input(
+                "Pain score (0-10)", min_value=None, max_value=None, value=None, step=1.0,
+                format="%.0f", key="nx_pain", placeholder="blank",
+                help="0 = no pain, 10 = worst pain. Leave blank if not assessed.")
+            nursing["skin"] = st.selectbox("Skin colour / temperature", rules.SKIN_OPTIONS, key="nx_skin")
+        with c2:
+            nursing["cap_refill"] = st.selectbox("Capillary refill", rules.CAP_REFILL_OPTIONS, key="nx_cap")
+            nursing["family_history"] = st.multiselect(
+                "Family history (parents / siblings)", rules.FAMILY_HISTORY_OPTIONS,
+                key="nx_family", placeholder="None")
+        inputs["nursing"] = nursing
+
     assess_clicked = st.button("Assess Patient", type="primary", icon=":material/stethoscope:",
                                width="stretch")
 
 # ---------------- the prediction (unchanged logic, same as test_cases.py)
 if assess_clicked:
     errors = validate(inputs)
+    pain = inputs["nursing"]["pain"]
+    if pain is not None and not 0 <= pain <= 10:
+        errors.append(f"Pain score must be between 0 and 10 (entered {pain:g}).")
     if errors:
         st.session_state["errors"] = errors
         st.session_state.pop("current", None)  # never touches "baseline"
@@ -729,19 +809,25 @@ if assess_clicked:
         now = datetime.now()
         # Every click gets a NEW id, so Evaluation can tell a re-assessment from the
         # baseline even if both happen within the same second. "baseline" is not touched.
+        band = risk_band(risk, threshold)
+        nursing_input = {**inputs["nursing"], "symptoms": list(inputs["nursing"]["symptoms"]),
+                         "family_history": list(inputs["nursing"]["family_history"])}
+        combined = rules.full_assessment(patient, nursing_input, band)
         st.session_state["assessment_count"] = st.session_state.get("assessment_count", 0) + 1
         st.session_state["current"] = {
             "id": st.session_state["assessment_count"],
             "risk": risk,
-            "band": risk_band(risk, threshold),
+            "band": band,
             "at_risk": risk >= threshold,
             "patient": patient,
-            "inputs": {**inputs, "history": dict(inputs["history"])},
+            "inputs": {**inputs, "history": dict(inputs["history"]), "nursing": nursing_input},
             "table": rules.vital_signs_table(patient),
-            "flags": rules.abnormal_flags(patient),
-            "notes": rules.bp_notes(patient),
-            "priorities": rules.nursing_priorities(patient),
-            "watch": rules.complications_to_watch(patient),
+            "flags": combined["flags"],
+            "notes": combined["notes"],
+            "priorities": combined["priorities"],
+            "watch": combined["watch"],
+            "diagnoses": combined["diagnoses"],
+            "alert": combined["alert"],
             "time": now.strftime("%H:%M:%S"),
             "stamp": now.strftime("%Y-%m-%d %H:%M:%S"),
         }
@@ -790,6 +876,10 @@ with right, st.container(key="card_results"):
             f"<br><b>{alarm} ({threshold:.0%}).</b></div></div></div>",
             unsafe_allow_html=True,
         )
+        if result.get("alert"):
+            st.markdown(
+                '<div class="vs-alert"><b>Patient feels fine, but the data disagrees.</b> '
+                f'{html.escape(result["alert"])}</div>', unsafe_allow_html=True)
         if risk * 100 > GAUGE_MAX:
             st.caption(f"The gauge stops at {GAUGE_MAX}%; the number above is the true value.")
         st.markdown(
@@ -815,6 +905,20 @@ with right, st.container(key="card_results"):
             )
         else:
             st.markdown(flag_badges(result["flags"]), unsafe_allow_html=True)
+
+        section_label("Suggested nursing diagnoses")
+        diagnoses = result.get("diagnoses", [])
+        if diagnoses:
+            st.markdown(
+                '<div class="vs-watch"><ul>' + "".join(
+                    f"<li><b>{html.escape(d['label'])}</b>"
+                    + (f" related to {html.escape(', '.join(d['cues']))}" if d["cues"] else "")
+                    + "</li>" for d in diagnoses) + "</ul></div>",
+                unsafe_allow_html=True)
+            st.caption(rules.DIAGNOSIS_DISCLAIMER)
+        else:
+            st.markdown('<div class="vs-watch">No nursing diagnosis suggested by the findings.</div>',
+                        unsafe_allow_html=True)
 
         section_label("Watch for and prevent")
         watch = result.get("watch", [])

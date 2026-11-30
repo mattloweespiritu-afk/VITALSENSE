@@ -536,6 +536,246 @@ def complications_to_watch(patient):
     return list(dict.fromkeys(items))
 
 
+# ======================================================================
+# Bedside nursing assessment that is NOT in the dataset (so NOT used by the AI):
+# what the patient says, symptoms, pain, skin, capillary refill, family history.
+# These only add rule-based flags, nursing diagnoses and reminders.
+# ======================================================================
+COMFORT = "Comfort / pain"
+NURSING_GROUP_ORDER = GROUP_ORDER + [COMFORT]
+
+FEELS_OPTIONS = ["Not asked", "Says they feel fine", "Says they feel unwell"]
+FEELS_FINE = "Says they feel fine"
+SYMPTOM_OPTIONS = [
+    "Chest pain", "Shortness of breath", "Dizziness or fainting", "Headache",
+    "Confusion", "Weakness or numbness on one side", "Slurred speech",
+    "Nausea or vomiting", "Chills",
+]
+SKIN_OPTIONS = ["Not assessed", "Normal (warm, dry, pink)", "Pale",
+                "Cool and clammy", "Bluish (cyanosis)", "Hot and flushed"]
+CAP_REFILL_OPTIONS = ["Not assessed", "2 seconds or less", "More than 2 seconds"]
+FAMILY_HISTORY_OPTIONS = ["Hypertension", "Heart disease", "Stroke", "Diabetes", "Cancer"]
+
+DIAGNOSIS_DISCLAIMER = (
+    "SUGGESTED nursing diagnoses (NANDA-I style labels) matched to the findings by "
+    "simple rules. Confirm them with the full assessment before writing the NCP."
+)
+FAMILY_HISTORY_NOTE = (
+    "Family history raises LONG-TERM risk. It is recorded for the nursing care plan "
+    "but is not used by the AI, which predicts deterioration during this stay."
+)
+
+# (symptom) -> (group, level, flag text)
+SYMPTOM_RULES = {
+    "Chest pain": (CARDIOVASCULAR, URGENT, "Patient reports chest pain: cardiovascular concern (URGENT)"),
+    "Shortness of breath": (RESPIRATORY, WARNING, "Patient reports shortness of breath: respiratory concern (warning)"),
+    "Dizziness or fainting": (CARDIOVASCULAR, WARNING, "Patient reports dizziness or fainting: cardiovascular concern (warning)"),
+    "Headache": (NEUROLOGICAL, WARNING, "Patient reports headache: neurological concern (warning)"),
+    "Confusion": (NEUROLOGICAL, WARNING, "Patient is confused: neurological concern (warning)"),
+    "Weakness or numbness on one side": (NEUROLOGICAL, URGENT, "Weakness or numbness on one side: possible stroke (URGENT)"),
+    "Slurred speech": (NEUROLOGICAL, URGENT, "Slurred speech: possible stroke (URGENT)"),
+    "Chills": (TEMPERATURE, WARNING, "Patient reports chills: possible infection (warning)"),
+}
+STROKE_SIGNS = {"Weakness or numbness on one side", "Slurred speech"}
+
+NURSING_PRIORITIES = {
+    "stroke": "Possible stroke: check FAST (face, arm, speech, time), note the time symptoms started, activate the stroke protocol",
+    "chest_pain": "Chest pain: assess pain (onset, location, radiation), 12-lead ECG and oxygen as ordered, notify the physician immediately",
+    "cyanosis": "Cyanosis: check airway and SpO2 now, give oxygen as ordered, call for help",
+    "perfusion": "Poor perfusion (pale / cool and clammy skin or slow capillary refill): recheck BP and pulse, assess urine output and level of consciousness",
+    "pain": "Pain: reassess pain score, give analgesics as ordered, use comfort measures (positioning, rest), reassess after 30-60 minutes",
+    "nausea": "Nausea or vomiting: position on side if drowsy (aspiration risk), antiemetics as ordered, monitor intake and output",
+}
+
+
+def _pain_level(score):
+    if score is None:
+        return None
+    if score >= 7:
+        return URGENT
+    if score >= 4:
+        return WARNING
+    return NORMAL
+
+
+def nursing_findings(nursing):
+    """Rule-based flags from the extra nursing assessment.
+
+    Returns (flags dict group -> list of (level, text)), set of keys for priorities.
+    """
+    nursing = nursing or {}
+    flags, keys = {}, set()
+
+    def add(group, level, text, key=None):
+        flags.setdefault(group, []).append((level, text))
+        if key:
+            keys.add(key)
+
+    symptoms = set(nursing.get("symptoms") or [])
+    for symptom in SYMPTOM_OPTIONS:
+        if symptom in symptoms and symptom in SYMPTOM_RULES:
+            group, level, text = SYMPTOM_RULES[symptom]
+            key = "stroke" if symptom in STROKE_SIGNS else ("chest_pain" if symptom == "Chest pain" else None)
+            add(group, level, text, key)
+    if "Nausea or vomiting" in symptoms:
+        keys.add("nausea")
+
+    skin = nursing.get("skin")
+    if skin == "Bluish (cyanosis)":
+        add(RESPIRATORY, URGENT, "Bluish skin (cyanosis): respiratory concern (URGENT)", "cyanosis")
+    elif skin in ("Pale", "Cool and clammy"):
+        add(CARDIOVASCULAR, WARNING, f"Skin {skin.lower()}: possible poor perfusion (warning)", "perfusion")
+    elif skin == "Hot and flushed":
+        add(TEMPERATURE, WARNING, "Skin hot and flushed: possible fever or infection (warning)")
+    if nursing.get("cap_refill") == "More than 2 seconds":
+        add(CARDIOVASCULAR, WARNING, "Capillary refill more than 2 seconds: poor perfusion (warning)", "perfusion")
+
+    pain = nursing.get("pain")
+    level = _pain_level(pain)
+    if level in (WARNING, URGENT):
+        word = "severe" if level == URGENT else "moderate"
+        add(COMFORT, level, f"Pain score {pain:g}/10: {word} pain ({'URGENT' if level == URGENT else 'warning'})", "pain")
+    return flags, keys
+
+
+def nursing_diagnoses(patient, nursing=None):
+    """Suggested nursing diagnosis labels (NANDA-I style), each with its 'related to' cues."""
+    findings = [f for f in assess(patient) if f["level"] not in (None, NORMAL)]
+    nursing = nursing or {}
+    symptoms = set(nursing.get("symptoms") or [])
+    skin = nursing.get("skin")
+    out = []
+
+    def add(label, cues):
+        out.append({"label": label, "cues": cues})
+
+    spo2_low = [f for f in findings if f.get("vital") == "spo2"]
+    if spo2_low or skin == "Bluish (cyanosis)":
+        cues = [f"SpO2 {_fmt(f['value'])}%" for f in spo2_low]
+        if skin == "Bluish (cyanosis)":
+            cues.append("cyanosis")
+        add("Impaired Gas Exchange", cues)
+    rr = [f for f in findings if f.get("vital") == "resprate"]
+    if rr or "Shortness of breath" in symptoms:
+        cues = [f"RR {_fmt(f['value'])}/min" for f in rr]
+        if "Shortness of breath" in symptoms:
+            cues.append("reports shortness of breath")
+        add("Ineffective Breathing Pattern", cues)
+
+    hr = [f for f in findings if f.get("vital") == "heartrate"]
+    _, low_bp = _directions(findings, ("sysbp", "diasbp"))
+    if hr or low_bp:
+        cues = [f"HR {_fmt(f['value'])}/min" for f in hr]
+        cues += [f"{f['short']} {_fmt(f['value'])} mmHg" for f in findings
+                 if f.get("vital") in ("sysbp", "diasbp") and f.get("bp_category") is None]
+        add("Decreased Cardiac Output", cues)
+    perfusion = []
+    if skin in ("Pale", "Cool and clammy"):
+        perfusion.append(f"skin {skin.lower()}")
+    if nursing.get("cap_refill") == "More than 2 seconds":
+        perfusion.append("capillary refill > 2 s")
+    if perfusion:
+        add("Ineffective Peripheral Tissue Perfusion", perfusion)
+    if low_bp or perfusion:
+        add("Risk for Shock", ["low blood pressure" if low_bp else "signs of poor perfusion"])
+
+    bp = bp_overall(patient)
+    gcs = [f for f in findings if f["short"] == "GCS"]
+    stroke = sorted(symptoms & STROKE_SIGNS)
+    cerebral = []
+    if bp is not None and bp["level"] != NORMAL:
+        cerebral.append(f"BP {bp['reading']} ({bp['name']})")
+    cerebral += [f"GCS {_fmt(f['value'])}/15" for f in gcs]
+    cerebral += [s.lower() for s in stroke]
+    if cerebral:
+        add("Risk for Ineffective Cerebral Tissue Perfusion", cerebral)
+    if gcs or "Confusion" in symptoms:
+        add("Acute Confusion", ([f"GCS {_fmt(f['value'])}/15" for f in gcs]
+                                + (["patient is confused"] if "Confusion" in symptoms else [])))
+
+    low_t, high_t = VITALS["temp"]["normal"]
+    temps = [f["value"] for f in findings if f["group"] == TEMPERATURE]
+    if any(t > high_t for t in temps):
+        add("Hyperthermia", [f"temperature {_fmt(max(temps))} C"])
+    if any(t < low_t for t in temps):
+        add("Hypothermia", [f"temperature {_fmt(min(temps))} C"])
+
+    pain = nursing.get("pain")
+    if _pain_level(pain) in (WARNING, URGENT) or "Chest pain" in symptoms:
+        cues = [f"pain score {pain:g}/10"] if _pain_level(pain) in (WARNING, URGENT) else []
+        if "Chest pain" in symptoms:
+            cues.append("chest pain")
+        add("Acute Pain", cues)
+    if "Nausea or vomiting" in symptoms:
+        add("Nausea", ["reports nausea or vomiting"])
+    return out
+
+
+def full_assessment(patient, nursing=None, band=None):
+    """Vital-sign rules + extra nursing assessment, combined for the screen.
+
+    Returns flags (group -> list of text), priorities, watch-for list, nursing
+    diagnoses, notes, and a 'feels fine but findings disagree' alert (or None).
+    """
+    nursing = nursing or {}
+    flags = {g: list(v) for g, v in abnormal_flags(patient).items()}
+    priorities = {g: list(v) for g, v in nursing_priorities(patient).items()}
+    watch = complications_to_watch(patient)
+    extra, keys = nursing_findings(nursing)
+
+    for group, items in extra.items():
+        flags.setdefault(group, []).extend(text for _, text in items)
+        if group not in priorities:
+            urgent = any(level == URGENT for level, _ in items)
+            base = [] if group == COMFORT else list(PRIORITIES.get(group, []))
+            priorities[group] = base + [
+                "Notify the physician / rapid response team immediately per protocol" if urgent
+                else "Report findings to the physician and recheck within the hour"
+            ]
+    group_of_key = {"stroke": NEUROLOGICAL, "chest_pain": CARDIOVASCULAR, "cyanosis": RESPIRATORY,
+                    "perfusion": CARDIOVASCULAR, "pain": COMFORT, "nausea": COMFORT}
+    for key in ("stroke", "chest_pain", "cyanosis", "perfusion", "pain", "nausea"):
+        if key in keys:
+            group = group_of_key[key]
+            items = priorities.setdefault(group, [])
+            items.insert(max(len(items) - 1, 0) if items else 0, NURSING_PRIORITIES[key])
+
+    symptoms = set(nursing.get("symptoms") or [])
+    if "cyanosis" in keys and RESPIRATORY_FAILURE not in watch:
+        watch.append(RESPIRATORY_FAILURE)
+    if "perfusion" in keys and SHOCK not in watch:
+        watch.append(SHOCK)
+    if "Chest pain" in symptoms:
+        watch.append("Heart attack (chest pain needs urgent checking)")
+    if symptoms & STROKE_SIGNS:
+        watch.append("Stroke (signs on one side or slurred speech - act fast)")
+    watch = list(dict.fromkeys(watch))
+
+    notes = list(bp_notes(patient))
+    family = nursing.get("family_history") or []
+    if family:
+        notes.append(f"Family history: {', '.join(family)}. {FAMILY_HISTORY_NOTE}")
+
+    alert = None
+    flag_count = sum(len(v) for v in flags.values())
+    if nursing.get("feels") == FEELS_FINE and (flag_count or band in ("Moderate", "High")):
+        reasons = []
+        if band in ("Moderate", "High"):
+            reasons.append(f"{band.lower()} deterioration risk")
+        if flag_count:
+            reasons.append(f"{flag_count} abnormal finding{'s' if flag_count != 1 else ''}")
+        alert = ("The patient says they feel fine, but the findings show "
+                 f"{' and '.join(reasons)}. Do not rely on how the patient feels: "
+                 "recheck the vital signs and keep monitoring closely.")
+
+    ordered_flags = {g: flags[g] for g in NURSING_GROUP_ORDER if g in flags}
+    ordered_priorities = {g: priorities[g] for g in NURSING_GROUP_ORDER if g in priorities}
+    return {
+        "flags": ordered_flags, "priorities": ordered_priorities, "watch": watch,
+        "diagnoses": nursing_diagnoses(patient, nursing), "notes": notes, "alert": alert,
+    }
+
+
 def _print_patient(title, patient):
     print("=" * 78)
     print(title)
