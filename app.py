@@ -192,6 +192,9 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 .risk-for { font-weight: 700; color: var(--vs-ink); font-size: 1rem; margin: var(--vs-s3) 0 var(--vs-s2) 0; }
 .vs-watch { background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 10px 14px; color: #134e4a; font-size: 0.9375rem; }
 .vs-watch ul { margin: 0; padding-left: 1.1rem; }
+.vs-prevent { padding: 6px 0; border-bottom: 1px solid #ccfbf1; }
+.vs-prevent:last-child { border-bottom: none; }
+.vs-prevent-by { font-size: 0.8125rem; font-weight: 700; color: #0f766e; margin-top: 2px; }
 .vs-alert { background: #fef3f2; border: 1px solid #fecdca; border-left: 6px solid #b42318; border-radius: 10px; padding: 10px 14px; color: #7a271a; font-size: 0.9375rem; margin: var(--vs-s3) 0; }
 .risk-label { color: #344054; font-size: 0.875rem; line-height: 1.45; max-width: 34ch; }
 
@@ -619,7 +622,11 @@ def summary_text(result, threshold, baseline):
 
     lines += ["", "WATCH FOR AND PREVENT"]
     watch = result.get("watch", [])
-    lines += [f"  - {item}" for item in watch] or ["  No specific complication flagged."]
+    for item in watch:
+        lines.append(f"  - {item}")
+        lines += [f"      prevent by: {x}" for x in rules.prevention_for(item)]
+    if not watch:
+        lines.append("  No specific complication flagged.")
     if watch:
         lines.append(f"  {rules.WATCH_FOR_DISCLAIMER}")
 
@@ -923,12 +930,15 @@ with right, st.container(key="card_results"):
         section_label("Watch for and prevent")
         watch = result.get("watch", [])
         if watch:
-            st.markdown(
-                '<div class="vs-watch"><ul>'
-                + "".join(f"<li>{html.escape(item)}</li>" for item in watch)
-                + "</ul></div>",
-                unsafe_allow_html=True,
-            )
+            blocks = []
+            for item in watch:
+                steps = rules.prevention_for(item)
+                block = f'<div class="vs-prevent"><b>{html.escape(item)}</b>'
+                if steps:
+                    block += ('<div class="vs-prevent-by">Prevent by:</div><ul>'
+                              + "".join(f"<li>{html.escape(x)}</li>" for x in steps) + "</ul>")
+                blocks.append(block + "</div>")
+            st.markdown('<div class="vs-watch">' + "".join(blocks) + "</div>", unsafe_allow_html=True)
             st.caption(rules.WATCH_FOR_DISCLAIMER)
         else:
             st.markdown(

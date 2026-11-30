@@ -503,6 +503,66 @@ HEART_RHYTHM = "Dangerous heart rhythm, which can lead to cardiac arrest"
 BRAIN = "Worsening brain function (for example stroke or brain injury)"
 SEPSIS = "Sepsis (infection spreading through the body)"
 LOW_TEMP_RISK = "Sepsis or hypothermia (body temperature too low)"
+HEART_ATTACK = "Heart attack (chest pain needs urgent checking)"
+STROKE_RISK = "Stroke (signs on one side or slurred speech - act fast)"
+
+# How to help PREVENT each complication (nursing actions; medicines and
+# treatments only as ordered). Shown under "Watch for and prevent".
+PREVENTION = {
+    RESPIRATORY_FAILURE: [
+        "Monitor SpO2 and breathing continuously",
+        "Give oxygen and position upright (semi-/high-Fowler's) as ordered",
+        "Encourage deep breathing and coughing; suction if needed",
+        "Escalate early if SpO2 keeps falling or breathing gets harder",
+    ],
+    SHOCK: [
+        "Check BP, pulse, urine output and level of consciousness often",
+        "Keep IV access ready; give fluids only as ordered",
+        "Escalate early if BP keeps dropping or the skin turns cool and clammy",
+    ],
+    HIGH_BP_RISK: [
+        "Recheck BP at rest; give antihypertensives only as ordered",
+        "Watch for headache, vision changes, one-sided weakness or confusion",
+        "Reduce pain, anxiety and straining",
+    ],
+    HYPERTENSIVE_EMERGENCY: [
+        "Notify the physician immediately",
+        "Recheck BP frequently and check for stroke signs (FAST)",
+        "Give BP medicines only as ordered; do not lower BP too fast on your own",
+    ],
+    HEART_RHYTHM: [
+        "Cardiac monitoring / ECG as ordered",
+        "Treat causes such as pain, fever or low fluids as ordered",
+        "Know where the emergency cart is; escalate if the rhythm or pulse changes",
+    ],
+    BRAIN: [
+        "Repeat GCS and pupil checks frequently",
+        "Protect the airway; head of bed at 30 degrees if not contraindicated",
+        "Fall and seizure precautions; check blood glucose as ordered",
+    ],
+    SEPSIS: [
+        "Watch temperature, HR, RR and BP closely for early sepsis signs",
+        "Get cultures and give antibiotics promptly as ordered",
+        "Hand hygiene and infection control; fluids only as ordered",
+    ],
+    LOW_TEMP_RISK: [
+        "Warm the patient (blankets, warm fluids as ordered)",
+        "Recheck temperature and look for signs of infection",
+    ],
+    HEART_ATTACK: [
+        "12-lead ECG and oxygen as ordered; keep the patient at rest",
+        "Notify the physician immediately",
+    ],
+    STROKE_RISK: [
+        "Check FAST (face, arm, speech) and note the time symptoms started",
+        "Nothing by mouth until a swallow check; activate the stroke protocol",
+    ],
+}
+
+
+def prevention_for(complication):
+    """Nursing actions that help prevent one complication (empty list if unknown)."""
+    return list(PREVENTION.get(complication, []))
 
 
 def complications_to_watch(patient):
@@ -746,9 +806,9 @@ def full_assessment(patient, nursing=None, band=None):
     if "perfusion" in keys and SHOCK not in watch:
         watch.append(SHOCK)
     if "Chest pain" in symptoms:
-        watch.append("Heart attack (chest pain needs urgent checking)")
+        watch.append(HEART_ATTACK)
     if symptoms & STROKE_SIGNS:
-        watch.append("Stroke (signs on one side or slurred speech - act fast)")
+        watch.append(STROKE_RISK)
     watch = list(dict.fromkeys(watch))
 
     notes = list(bp_notes(patient))

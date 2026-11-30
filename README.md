@@ -1,5 +1,7 @@
 # VitalSense
 
+**Live app: https://vitalsense-sac.streamlit.app**
+
 VitalSense estimates an adult ICU patient's **probability of critical deterioration**
 (in-hospital death, the dataset's `hospital_death` column) from bedside nursing
 assessment data: vital signs, Glasgow Coma Scale, ventilation and medical history.
@@ -11,10 +13,17 @@ The app follows the nursing process (ADPIE):
 
 | Step | In the app |
 |---|---|
-| **Assessment** | Input form: patient profile, 24-hour vital signs, GCS, medical history |
-| **Diagnosis** | Predicted risk %, risk band (High / Moderate / Low), abnormal findings |
-| **Planning** | Suggested nursing priorities for each flagged body system |
+| **Assessment** | Input form: patient profile, 24-hour vital signs, GCS, medical history, plus a nursing assessment card (how the patient says they feel, symptoms, pain score, skin, capillary refill, family history) |
+| **Diagnosis** | Risk of critical deterioration during this hospital stay (%), risk band (High / Moderate / Low), abnormal findings, suggested nursing diagnoses (NANDA-I style), and a "feels fine, but the data disagrees" alert |
+| **Planning** | "Watch for and prevent": possible complications with prevention actions, and suggested nursing priorities for each flagged body system |
 | **Evaluation** | Save a baseline, re-assess later, and compare before and after |
+
+**What the AI does and what the rules do.** The machine learning model predicts only
+the overall risk %, from the 27 dataset inputs. Everything else (abnormal flags, nursing
+diagnoses, complications to watch for, prevention actions, nursing priorities, and the
+nursing assessment card) comes from simple clinical rules in `clinical_rules.py`. The
+nursing assessment card is **not** used by the model, because the training data does
+not contain it.
 
 How the risk band is chosen: **High** if risk >= the saved alarm threshold (7%),
 **Moderate** if risk >= half of it (3.5%), otherwise **Low**. The app compares the
@@ -68,7 +77,8 @@ Step 3 takes several minutes and creates a model file of about 93 MB.
 py -3.13 -m streamlit run app.py
 ```
 
-Then open http://localhost:8501 in a browser. The theme is set in `.streamlit/config.toml`.
+Then open http://localhost:8501 in a browser. The same app is online at
+https://vitalsense-sac.streamlit.app (Streamlit Community Cloud, updated on every push). The theme is set in `.streamlit/config.toml`.
 
 ## Project files
 
@@ -76,5 +86,12 @@ Then open http://localhost:8501 in a browser. The theme is set in `.streamlit/co
 |---|---|
 | `app.py` | Streamlit GUI (layout and display only) |
 | `vitalsense_core.py` | Input checks, building the model's input row, risk band. Shared by `app.py` and `test_cases.py` |
-| `clinical_rules.py` | Rule-based abnormal flags and nursing priorities. Separate from the ML model |
+| `clinical_rules.py` | Rule-based abnormal flags, nursing diagnoses, complications to watch for and prevention, nursing priorities, and the nursing assessment rules. Separate from the ML model |
 | `RESULTS.md` | Real numbers from the latest `evaluate.py` and `test_cases.py` runs |
+
+## Limitations
+
+- Adults only: the dataset's youngest patient is 16, so there is no data for children.
+- Trained on ICU patients, mostly from US hospitals: a proof of concept, not validated for Philippine hospitals.
+- The model does not use family history, symptoms, pain or skin findings; these feed the rules only.
+- Decision support only: the nurse and physician make every clinical decision.

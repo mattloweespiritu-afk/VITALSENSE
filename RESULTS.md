@@ -172,3 +172,27 @@ calculation were not changed.
 Test output (`py -3.13 clinical_rules.py`): all 10 AHA category checks and 6 flag/note
 checks passed, `0 failure(s)`. `py -3.13 test_cases.py`: 3/3 PASS, risks unchanged
 (2.8%, 43.0%, 2.8%).
+
+## 10. Nursing assessment, nursing diagnoses and prevention (added 2026-11-30)
+
+New rule-based features in `clinical_rules.py` and `app.py`. **The model, the 0.07
+threshold and the risk calculation did not change**: these features never feed the model.
+
+- **Nursing assessment card** (not in the dataset, so not used by the AI): how the patient
+  says they feel, their own words, symptoms (chest pain, shortness of breath, one-sided
+  weakness, slurred speech and more), pain score 0-10, skin colour, capillary refill,
+  family history.
+- **"Feels fine, but the data disagrees" alert**: shown when the patient says they feel
+  fine but there are abnormal findings or a Moderate/High risk.
+- **Suggested nursing diagnoses** (NANDA-I style labels with "related to" cues), for
+  example Impaired Gas Exchange, Decreased Cardiac Output, Risk for Shock, Risk for
+  Ineffective Cerebral Tissue Perfusion, Hyperthermia, Acute Pain.
+- **Watch for and prevent**: possible complications (respiratory failure, shock,
+  dangerous heart rhythm / cardiac arrest, stroke, sepsis, and others), each with
+  "prevent by" nursing actions.
+- New demo patient **"I feel fine"**: 62 F, BP 160/100, says she is okay; risk 0.55% (Low),
+  but the alert and the High BP Stage 2 flag still warn the nurse.
+
+Checks run on 2026-11-30: `clinical_rules.py` 0 failure(s); `test_cases.py` 3/3 PASS with
+unchanged risks (2.8%, 43.0%, 2.8%); app click-through of all four demo patients and the
+Evaluation flow with 0 errors; a pain score of 12 is rejected.
