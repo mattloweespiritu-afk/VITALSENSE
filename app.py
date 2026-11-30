@@ -171,6 +171,9 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
     font-variant-numeric: tabular-nums;
 }
 .risk-word { font-size: 1.25rem; font-weight: 800; }
+.risk-for { font-weight: 700; color: var(--vs-ink); font-size: 1rem; margin: var(--vs-s3) 0 var(--vs-s2) 0; }
+.vs-watch { background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 10px 14px; color: #134e4a; font-size: 0.9375rem; }
+.vs-watch ul { margin: 0; padding-left: 1.1rem; }
 .risk-label { color: #344054; font-size: 0.875rem; line-height: 1.45; max-width: 34ch; }
 
 /* ---- vital tiles: two rows of three, like a bedside monitor */
@@ -553,7 +556,7 @@ def summary_text(result, threshold, baseline):
     lines += [
         "",
         "DIAGNOSIS",
-        f"  Predicted risk of critical deterioration: {result['risk']:.2%}",
+        f"  Risk of critical deterioration during this hospital stay: {result['risk']:.2%}",
         f"  Risk band: {result['band']}  (High >= {threshold:.1%}, "
         f"Moderate >= {threshold / 2:.1%}, otherwise Low)",
         f"  At or above alarm threshold: {'YES' if result['at_risk'] else 'No'}",
@@ -566,6 +569,12 @@ def summary_text(result, threshold, baseline):
         lines += [f"      - {item}" for item in items]
     for note in result.get("notes", []):
         lines.append(f"    Note: {note}")
+
+    lines += ["", "WATCH FOR AND PREVENT"]
+    watch = result.get("watch", [])
+    lines += [f"  - {item}" for item in watch] or ["  No specific complication flagged."]
+    if watch:
+        lines.append(f"  {rules.WATCH_FOR_DISCLAIMER}")
 
     lines += ["", "PLANNING - SUGGESTED NURSING PRIORITIES"]
     if not result["priorities"]:
@@ -732,6 +741,7 @@ if assess_clicked:
             "flags": rules.abnormal_flags(patient),
             "notes": rules.bp_notes(patient),
             "priorities": rules.nursing_priorities(patient),
+            "watch": rules.complications_to_watch(patient),
             "time": now.strftime("%H:%M:%S"),
             "stamp": now.strftime("%Y-%m-%d %H:%M:%S"),
         }
@@ -768,10 +778,15 @@ with right, st.container(key="card_results"):
         st.markdown(gauge_legend(threshold), unsafe_allow_html=True)
         alarm = "At or above the alarm threshold" if result["at_risk"] else "Below the alarm threshold"
         st.markdown(
+            '<div class="risk-for">Risk of critical deterioration during this hospital stay</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
             f'<div class="risk-box" style="background:{background};border-left-color:{ink};">'
             f'<div class="risk-value" style="color:{ink};">{risk:.2%}</div>'
             f'<div><div class="risk-word" style="color:{ink};">{band} risk</div>'
-            '<div class="risk-label">Predicted risk of critical deterioration (hospital death).'
+            f'<div class="risk-label">Out of 100 patients with similar findings, about '
+            f"<b>{round(risk * 100) if round(risk * 100) >= 1 else 'fewer than 1'}</b> died in the hospital."
             f"<br><b>{alarm} ({threshold:.0%}).</b></div></div></div>",
             unsafe_allow_html=True,
         )
@@ -800,6 +815,23 @@ with right, st.container(key="card_results"):
             )
         else:
             st.markdown(flag_badges(result["flags"]), unsafe_allow_html=True)
+
+        section_label("Watch for and prevent")
+        watch = result.get("watch", [])
+        if watch:
+            st.markdown(
+                '<div class="vs-watch"><ul>'
+                + "".join(f"<li>{html.escape(item)}</li>" for item in watch)
+                + "</ul></div>",
+                unsafe_allow_html=True,
+            )
+            st.caption(rules.WATCH_FOR_DISCLAIMER)
+        else:
+            st.markdown(
+                '<div class="vs-watch">No specific complication flagged by the vital signs. '
+                "Continue routine monitoring.</div>",
+                unsafe_allow_html=True,
+            )
 
         # ---- Planning
         st.divider()

@@ -490,6 +490,52 @@ def nursing_priorities(patient):
     return result
 
 
+WATCH_FOR_DISCLAIMER = (
+    "Possible complications linked to the abnormal findings, from simple clinical "
+    "rules - not predicted by the AI model. The nurse and physician decide."
+)
+
+RESPIRATORY_FAILURE = "Respiratory failure (not enough oxygen / breathing getting worse)"
+SHOCK = "Shock (poor blood flow to the organs)"
+HIGH_BP_RISK = "Stroke or heart strain (from high blood pressure)"
+HYPERTENSIVE_EMERGENCY = "Stroke or hypertensive emergency (blood pressure in crisis range)"
+HEART_RHYTHM = "Dangerous heart rhythm, which can lead to cardiac arrest"
+BRAIN = "Worsening brain function (for example stroke or brain injury)"
+SEPSIS = "Sepsis (infection spreading through the body)"
+LOW_TEMP_RISK = "Sepsis or hypothermia (body temperature too low)"
+
+
+def complications_to_watch(patient):
+    """List of possible complications to watch for and prevent, based on the flags.
+
+    These are rule-based reminders tied to each abnormal finding. The ML model
+    only predicts the overall deterioration risk; it does not predict these.
+    """
+    findings = [f for f in assess(patient) if f["level"] not in (None, NORMAL)]
+    groups = {f["group"] for f in findings}
+    items = []
+    if RESPIRATORY in groups:
+        items.append(RESPIRATORY_FAILURE)
+    high_bp, low_bp = _directions(findings, ("sysbp", "diasbp"))
+    if low_bp:
+        items.append(SHOCK)
+    bp = bp_overall(patient)
+    if bp is not None and bp["level"] != NORMAL:
+        items.append(HYPERTENSIVE_EMERGENCY if bp["category"] == CRISIS else HIGH_BP_RISK)
+    fast_hr, slow_hr = _directions(findings, ("heartrate",))
+    if fast_hr or slow_hr:
+        items.append(HEART_RHYTHM)
+    if NEUROLOGICAL in groups:
+        items.append(BRAIN)
+    low_t, high_t = VITALS["temp"]["normal"]
+    temps = [f["value"] for f in findings if f["group"] == TEMPERATURE]
+    if any(t > high_t for t in temps):
+        items.append(SEPSIS)
+    if any(t < low_t for t in temps):
+        items.append(LOW_TEMP_RISK)
+    return list(dict.fromkeys(items))
+
+
 def _print_patient(title, patient):
     print("=" * 78)
     print(title)
