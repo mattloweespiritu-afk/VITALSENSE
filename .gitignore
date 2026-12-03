@@ -18,7 +18,3 @@ __pycache__/
 .env
 *.env
 
-# Local tool files (kept on laptop, not uploaded)
-CLAUDE.md
-.claude/
-Claude outputs/
