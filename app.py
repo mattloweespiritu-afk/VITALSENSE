@@ -1,20 +1,3 @@
-"""VitalSense - mobile-first web app for patient deterioration risk at the bedside.
-
-Pages (top navigation, one column, works on a phone):
-  Home          what VitalSense is, start an assessment, demo patients
-  Assess        6-step wizard: Patient > Vital signs > Neuro (GCS) > Nursing check > History > Review
-  Results       one-line status, risk %, vital tiles, findings, nursing diagnoses, prevention, plan
-  Compare       Evaluation: saved baseline vs newest assessment
-  How it works  system architecture (AI model + clinical rules) and ADPIE
-  About         dataset, model metrics, limitations
-
-Adults only (18+). Decision-support tool, not a diagnosis.
-
-The prediction is the same four steps as test_cases.py: validate() -> build_row() ->
-predict_proba() -> risk_band(), and the alarm is always `risk >= saved threshold`.
-
-Run with:  py -3.13 -m streamlit run app.py
-"""
 
 
 import html
@@ -31,7 +14,7 @@ from vitalsense_core import (
     HISTORY, LIMITS, MIN_AGE, build_row, load_bundle, risk_band, validate,
 )
 
-STATS_FILE = "train_stats.json"  # written by preprocess.py: the training death rate
+STATS_FILE = "train_stats.json"
 VITAL_KEYS = ("heartrate", "resprate", "temp", "sysbp", "diasbp")
 
 GCS_EYE = {
@@ -59,7 +42,6 @@ GCS_MOTOR = {
     1: "1 - No motor response",
 }
 
-# Colours: (text colour, light background) for each band / status.
 BAND_STYLE = {
     "High": ("#b42318", "#fef3f2"),
     "Moderate": ("#8a6100", "#fff8db"),
@@ -71,12 +53,11 @@ STATUS_STYLE = {
     rules.URGENT: ("URGENT", "#b42318", "#fef3f2", "#fecdca"),
     None: ("Not recorded", "#667085", "#f2f4f7", "#e4e7ec"),
 }
-NOTE_STYLE = ("Note", "#155e75", "#ecfeff", "#a5f3fc")  # AHA "Elevated" BP: a note, not a flag
+NOTE_STYLE = ("Note", "#155e75", "#ecfeff", "#a5f3fc")
 SEVERITY_RANK = {None: 0, rules.NORMAL: 1, rules.WARNING: 2, rules.URGENT: 3}
 
 STEPS = ["Assessment", "Diagnosis", "Planning", "Evaluation"]
 
-# The six small tiles: (short name, long name, vitals from clinical_rules, unit).
 TILES = [
     ("HR", "Heart rate", ("heartrate",), "/min"),
     ("RR", "Respiratory rate", ("resprate",), "/min"),
@@ -86,8 +67,6 @@ TILES = [
     ("GCS", "Glasgow Coma Scale", None, "/ 15"),
 ]
 
-# The nursing story behind VitalSense: "she said she was okay, no dizziness,
-# but her BP was 160/100". Demo values only, not a real patient.
 FEELS_FINE_DEMO = test_cases.make_inputs(
     age=62, gender="Female",
     temp_highest=36.8, heartrate_highest=88, resprate_highest=18, spo2_lowest=97,
@@ -99,7 +78,6 @@ FEELS_FINE_DEMO["nursing"] = {
     "skin": "Normal (warm, dry, pink)", "cap_refill": "2 seconds or less",
     "family_history": ["Hypertension", "Stroke"], "complaint": "Says she is okay, no dizziness.",
 }
-# A healthy adult with every reading in the normal range (shows the "Stable" result).
 NORMAL_DEMO = test_cases.make_inputs(
     age=35, gender="Female", bmi_highest=22.7, weight_kg=58, height_cm=160,
     heartrate_highest=88, heartrate_lowest=72, resprate_highest=18, resprate_lowest=14,
@@ -117,12 +95,8 @@ EMPTY_NURSING = {
     "cap_refill": "Not assessed", "family_history": [], "complaint": "",
 }
 
-GAUGE_MAX = 20  # the gauge runs from 0% to 20%; the big number always shows the true value
+GAUGE_MAX = 20
 
-# Design tokens: teal theme from .streamlit/config.toml, one typeface (Atkinson
-# Hyperlegible Next, made for legibility), a 4/8 px spacing scale, and a type
-# scale of 0.8125 / 0.875 / 1 / 1.25 / 2.44 rem plus 3.8 rem for the risk number.
-# If the font cannot load (no internet), the browser falls back to Segoe UI / sans-serif.
 FONT_FAMILY = "'Atkinson Hyperlegible Next', 'Segoe UI', system-ui, sans-serif"
 CSS = """
 <style>
@@ -137,7 +111,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 [data-baseweb="select"], [data-testid="stCaptionContainer"] { font-family: var(--vs-font); }
 .block-container { padding-top: var(--vs-s5); }
 
-/* ---- header: a plain teal band; the product name is the only large type */
 .vs-header {
     background: var(--vs-teal-deep); color: #ffffff; border-radius: 12px;
     padding: var(--vs-s5) var(--vs-s5); margin-bottom: var(--vs-s4);
@@ -151,7 +124,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
     padding: var(--vs-s1) var(--vs-s3); font-size: 0.875rem; font-weight: 600;
 }
 
-/* ---- ADPIE steps: a real sequence, so numbered */
 .vs-steps { display: flex; gap: var(--vs-s2); margin-bottom: var(--vs-s5); flex-wrap: wrap; }
 .vs-step {
     flex: 1 1 150px; display: flex; align-items: center; gap: var(--vs-s3);
@@ -169,7 +141,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 .vs-step.current { color: var(--vs-teal-deep); border-bottom-color: var(--vs-teal); }
 .vs-step.current .num { background: var(--vs-teal); color: #ffffff; }
 
-/* ---- cards: input cards are flat; the results card is the one with a teal edge */
 [class*="st-key-card_"] {
     background: var(--vs-surface); border: 1px solid var(--vs-rule); border-radius: 10px;
     padding: var(--vs-s4) var(--vs-s5) var(--vs-s5) var(--vs-s5);
@@ -188,7 +159,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
     margin: var(--vs-s5) 0 var(--vs-s1) 0;
 }
 
-/* ---- the one bold element: the risk readout */
 .vs-legend {
     display: flex; justify-content: center; gap: var(--vs-s4); flex-wrap: wrap;
     font-size: 0.8125rem; color: var(--vs-muted); margin: 0 0 var(--vs-s3) 0;
@@ -213,7 +183,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 .vs-alert { background: #fef3f2; border: 1px solid #fecdca; border-left: 6px solid #b42318; border-radius: 10px; padding: 10px 14px; color: #7a271a; font-size: 0.9375rem; margin: var(--vs-s3) 0; }
 .risk-label { color: #344054; font-size: 0.875rem; line-height: 1.45; max-width: 34ch; }
 
-/* ---- vital tiles: two rows of three, like a bedside monitor */
 .vs-tiles {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--vs-s2); margin: var(--vs-s2) 0 var(--vs-s4) 0;
@@ -232,7 +201,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 .vs-tile .t-status { font-size: 0.875rem; font-weight: 800; }
 .vs-tile .t-note { font-size: 0.8125rem; color: var(--vs-muted); }
 
-/* ---- flags and notes */
 .vs-group { font-weight: 700; color: var(--vs-ink); font-size: 0.9375rem; margin: var(--vs-s3) 0 var(--vs-s2) 0; }
 .vs-flag {
     display: flex; gap: var(--vs-s2); align-items: flex-start; border-radius: 8px;
@@ -251,9 +219,7 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 """
 
 
-# ---------------------------------------------------------------- helpers
 def fmt_number(value):
-    """135.0 -> '135', 39.4 -> '39.4'."""
     return f"{float(value):g}"
 
 
@@ -277,7 +243,6 @@ def load_train_death_rate():
 
 
 def number(label, key, low, high, step=1.0, fmt="%.0f", show_help=True):
-    """Optional number box: starts blank (None) so blanks reach the imputer."""
     return st.number_input(
         label, min_value=None, max_value=None, step=step,
         format=fmt, key=key, placeholder="blank",
@@ -285,9 +250,7 @@ def number(label, key, low, high, step=1.0, fmt="%.0f", show_help=True):
     )
 
 
-# ---------------------------------------------------------------- demo patients
 def form_state(inputs):
-    """Turn an `inputs` dict (as in test_cases.py) into the form's widget values."""
     def num(value):
         return None if value is None else float(value)
 
@@ -319,27 +282,14 @@ def form_state(inputs):
     return state
 
 
-# ---------------------------------------------------------------- Evaluation state
-# st.session_state holds two results:
-#   "current"  - the latest assessment (replaced by every Assess Patient click)
-#   "baseline" - a saved copy of an earlier "current" (only Clear baseline removes it)
-# Each has a unique "id", so we can tell a NEW assessment from the saved one.
 
 def fill_form(inputs):
-    """Demo-patient button callback: put values in the form.
-
-    The old "current" result is removed (it belonged to the old form values),
-    but "baseline" is NEVER touched here, so you can: load unstable -> assess ->
-    save baseline -> load after interventions -> assess -> see the comparison.
-    """
     st.session_state.update(form_state(inputs))
     st.session_state.pop("current", None)
     st.session_state["errors"] = []
 
 
 def save_baseline():
-    """'Save as baseline' callback. Runs BEFORE the page is redrawn, so the
-    Evaluation section shows the saved baseline on the same click."""
     current = st.session_state.get("current")
     if current is not None:
         st.session_state["baseline"] = {
@@ -348,13 +298,10 @@ def save_baseline():
 
 
 def clear_baseline():
-    """'Clear baseline' callback: the only place the baseline is removed."""
     st.session_state.pop("baseline", None)
 
 
-# ---------------------------------------------------------------- results pieces
 def step_indicator(current):
-    """Four ADPIE boxes; steps before `current` are ticked, `current` is highlighted."""
     subs = ["Enter bedside data", "Risk + flags", "Nursing priorities", "Re-assess and compare"]
     boxes = []
     for i, (name, sub) in enumerate(zip(STEPS, subs)):
@@ -368,11 +315,6 @@ def step_indicator(current):
 
 
 def risk_gauge(risk, threshold):
-    """Semicircle gauge with Low / Moderate / High zones at threshold/2 and threshold.
-
-    Only four ticks (0, the two cut-offs, the end) so no two labels sit close
-    together, and the zone names are drawn below the chart (gauge_legend), not on it.
-    """
     moderate_cut, high_cut = threshold / 2 * 100, threshold * 100
     shown = min(risk * 100, GAUGE_MAX)
     ink = BAND_STYLE[risk_band(risk, threshold)][0]
@@ -405,7 +347,6 @@ def risk_gauge(risk, threshold):
 
 
 def gauge_legend(threshold):
-    """Zone names under the gauge, as page text so they can never overlap the ticks."""
     zones = [("Low", f"below {threshold / 2:.1%}", "#d1fadf", "#067647"),
              ("Moderate", f"{threshold / 2:.1%} to {threshold:.1%}", "#fef0c7", "#8a6100"),
              ("High", f"{threshold:.1%} or more", "#fee4e2", "#b42318")]
@@ -418,7 +359,6 @@ def gauge_legend(threshold):
 
 
 def vital_tiles(patient):
-    """One tile per vital: worst status of its readings, coloured and written in words."""
     findings = rules.assess(patient)
     ventilated = rules.on_ventilator(patient)
     bp = rules.bp_overall(patient)
@@ -470,7 +410,6 @@ def vital_tiles(patient):
 
 
 def flag_badges(flags):
-    """Flags grouped by problem area: red badge for URGENT, amber for warning."""
     parts = []
     for group, items in flags.items():
         parts.append(f'<div class="vs-group">{html.escape(group)}</div>')
@@ -486,7 +425,6 @@ def flag_badges(flags):
 
 
 def note_badges(notes):
-    """Notes that are not flags (AHA 'Elevated' blood pressure)."""
     word, ink, background, border = NOTE_STYLE
     return "".join(
         f'<div class="vs-flag" style="background:{background};border-color:{border};">'
@@ -497,21 +435,11 @@ def note_badges(notes):
 
 
 def evaluation_chart(baseline, current, threshold):
-    """Bars for the baseline (and the new assessment, if given), with the band
-    cut-offs as dashed lines.
-
-    current=None draws ONE bar (just after saving the baseline); otherwise two bars.
-    The cut-off labels sit in the right margin, OUTSIDE the bars, and "High" is
-    drawn just above its line while "Moderate" is drawn just below its line, so
-    the two labels cannot overlap even when the lines are close together.
-    """
     shown = [("Baseline", baseline)] + ([("Now", current)] if current is not None else [])
     labels = [f"{name}<br>{item['time']}" for name, item in shown]
     risks = [item["risk"] * 100 for _, item in shown]
     colours = [BAND_STYLE[item["band"]][0] for _, item in shown]
     top = max(risks + [threshold * 100]) * 1.3
-    # A very low risk (e.g. 0.2%) would be a hairline on this scale, so the bar is
-    # drawn at least 4% of the chart height. The label always shows the true value.
     drawn = [max(r, top * 0.04) for r in risks]
     fig = go.Figure(go.Bar(
         x=labels, y=drawn, marker_color=colours, width=0.45,
@@ -537,12 +465,6 @@ def evaluation_chart(baseline, current, threshold):
 
 
 def evaluation_state(baseline, current):
-    """Which Evaluation view to show.
-
-    "none"     no baseline saved yet
-    "saved"    the baseline IS the current assessment (just saved): one bar + note
-    "compare"  a NEW assessment since the baseline (different id): two bars + verdict
-    """
     if baseline is None:
         return "none"
     if current is None or baseline["id"] == current["id"]:
@@ -550,7 +472,6 @@ def evaluation_state(baseline, current):
     return "compare"
 
 
-# Evaluation message boxes: teal theme (not Streamlit's blue st.info).
 EVAL_STYLE = {
     "teal": ("#134e4a", "#f0fdfa", "#99f6e4"),
     "Improved": ("#067647", "#ecfdf3", "#abefc6"),
@@ -569,7 +490,6 @@ def eval_note(style, html_text):
 
 
 def summary_text(result, threshold, baseline):
-    """Plain-text report of inputs, risk, band, flags and priorities for download."""
     inputs = result["inputs"]
 
     def show(value, unit=""):
@@ -676,21 +596,17 @@ def summary_text(result, threshold, baseline):
 
 
 def evaluation_verdict(change):
-    """Improved / Worsened / Unchanged (less than 0.1 percentage point = Unchanged)."""
     if abs(change) < 0.001:
         return "Unchanged"
     return "Improved" if change < 0 else "Worsened"
 
 
-# ================================================================ mobile-first layout
-# Extra styles for the phone-friendly, multi-page version. Same teal tokens as above.
 MOBILE_CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0&display=block');
 .block-container { max-width: 760px; padding: 4rem 1rem 4rem 1rem; }
 .stButton button, .stDownloadButton button, .stLinkButton a { min-height: 48px; font-weight: 700; }
 
-/* compact brand bar shown on every page except Home */
 .vs-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     border-bottom: 1px solid var(--vs-rule); padding: 4px 0 10px 0; margin-bottom: 12px;
@@ -699,7 +615,6 @@ MOBILE_CSS = """
 .vs-bar .brand span { color: var(--vs-teal); }
 .vs-bar .tag { font-size: 0.8125rem; color: var(--vs-muted); }
 
-/* Home hero */
 .vs-hero {
     background: var(--vs-teal-deep); color: #ffffff; border-radius: 16px;
     padding: 28px 22px; margin-bottom: 16px;
@@ -712,7 +627,6 @@ MOBILE_CSS = """
 .vs-hero .quote { margin-top: 16px; padding-top: 14px; border-top: 1px solid #2c7a72;
     font-size: 0.9375rem; color: #e6fffa; font-style: italic; }
 
-/* numbered flow (Home "3 steps", How it works) */
 .vs-flow { display: flex; flex-direction: column; gap: 0; margin: 4px 0 8px 0; }
 .vs-flow .item { display: flex; gap: 14px; align-items: flex-start; }
 .vs-flow .rail { display: flex; flex-direction: column; align-items: center; }
@@ -725,7 +639,6 @@ MOBILE_CSS = """
 .vs-flow .body b { font-size: 1.0625rem; color: var(--vs-ink); }
 .vs-flow .body div { color: var(--vs-muted); font-size: 0.9375rem; line-height: 1.45; }
 
-/* architecture diagram (How it works) */
 .vs-arch { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
 .vs-node { border: 1px solid var(--vs-rule); border-radius: 12px; background: #fff;
     padding: 12px 14px; }
@@ -749,7 +662,6 @@ MOBILE_CSS = """
 .vs-lane .vs-node { margin-bottom: 6px; }
 .vs-lane .vs-arrow { padding: 0 0 6px 0; font-size: 1rem; }
 
-/* wizard: step chips + progress */
 .vs-wiz { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin: 2px 0 6px 0;
     scrollbar-width: none; }
 .vs-chip { flex-shrink: 0; font-size: 0.8125rem; font-weight: 700; border-radius: 999px;
@@ -776,7 +688,6 @@ MOBILE_CSS = """
 .aha-src { color: var(--vs-muted); font-size: 0.75rem; margin-top: 4px; line-height: 1.4; }
 .vs-gcs { font-size: 1.25rem; font-weight: 800; color: var(--vs-teal-deep); }
 
-/* two inputs side by side even on a phone (Streamlit normally stacks columns) */
 [class*="st-key-pair_"] [data-testid="stHorizontalBlock"],
 .st-key-navrow [data-testid="stHorizontalBlock"],
 .st-key-actions [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 10px; }
@@ -785,14 +696,12 @@ MOBILE_CSS = """
 .st-key-actions [data-testid="stColumn"] {
     min-width: 0 !important; width: auto !important; flex: 1 1 0 !important; }
 
-/* review rows */
 .vs-review { border: 1px solid var(--vs-rule); border-radius: 12px; background: #fff;
     padding: 10px 14px; margin-bottom: 2px; }
 .vs-review .rt { font-weight: 800; color: var(--vs-teal-deep); font-size: 1rem; }
 .vs-review .rv { color: var(--vs-ink); font-size: 0.9375rem; line-height: 1.5; }
 .vs-review .rv i { color: #98a2b3; font-style: normal; }
 
-/* results: the one-line verdict */
 .vs-verdict { border-radius: 14px; padding: 16px 18px; margin: 4px 0 12px 0; color: #fff; }
 .vs-verdict .vt { font-size: 1.5rem; font-weight: 800; line-height: 1.15; }
 .vs-verdict .vd { font-size: 0.9375rem; margin-top: 4px; line-height: 1.45; opacity: 0.95; }
@@ -800,7 +709,6 @@ MOBILE_CSS = """
 .risk-box { padding: 14px 16px; gap: 14px; }
 @media (max-width: 560px) { .risk-value { font-size: 3rem; } }
 
-/* metric cards (About) */
 .vs-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 6px 0 10px 0; }
 .vs-metric { border: 1px solid var(--vs-rule); border-radius: 12px; background: #fff; padding: 12px; }
 .vs-metric .mv { font-size: 1.6rem; font-weight: 800; color: var(--vs-teal-deep); line-height: 1.1; }
@@ -808,7 +716,6 @@ MOBILE_CSS = """
 .vs-metric .md { font-size: 0.8125rem; color: var(--vs-muted); }
 [class*="st-key-vsjs_"] { position: absolute !important; height: 0 !important; width: 1px; overflow: hidden; margin: 0 !important; }
 .vs-foot { color: var(--vs-muted); font-size: 0.8125rem; text-align: center; margin-top: 24px; }
-/* welcome tour */
 .vs-tour { text-align: center; background: #fff; border: 1px solid var(--vs-rule);
     border-radius: 20px; padding: 28px 20px 20px 20px; margin: 8px 0 14px 0; }
 .vs-tour .tv-icon { width: 76px; height: 76px; border-radius: 22px; margin: 0 auto 12px auto;
@@ -838,7 +745,6 @@ MOBILE_CSS = """
 .st-key-tourrow_skip [data-testid="stColumn"] { min-width: 0 !important; width: auto !important; }
 .st-key-tourrow_skip [data-testid="stColumn"]:last-child { flex: 0 0 auto !important; }
 
-/* landing sections */
 .vs-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
     margin-top: 18px; padding-top: 14px; border-top: 1px solid #2c7a72; }
 .vs-stats b { display: block; font-size: 1.375rem; font-weight: 800; color: #ffffff; }
@@ -855,7 +761,6 @@ MOBILE_CSS = """
 .vs-feature b, .vs-who b { color: var(--vs-teal-deep); font-size: 1rem; }
 .vs-feature div, .vs-who > div > div { color: var(--vs-muted); font-size: 0.875rem; line-height: 1.45; margin-top: 2px; }
 
-/* ---- polish: logo, vital cards, sticky Back/Next */
 .vs-logo { width: 26px; height: 26px; vertical-align: -6px; margin-right: 8px; }
 .vs-logo-big .vs-logo { width: 40px; height: 40px; vertical-align: -6px; margin-right: 12px; }
 .vs-logo-big rect { fill: #14b8a6; }
@@ -916,11 +821,9 @@ VERDICT_STYLE = {
 
 
 def scroll_to_top(marker):
-    """Phones keep the scroll position between reruns; jump back to the top whenever
-    `marker` changes (a new wizard step, a new page), so each screen starts at its title."""
     with st.container(key="vsjs_scroll"):
         st.iframe(
-        f"<script>/* {html.escape(str(marker))} */"
+        f"<script data-marker=\"{html.escape(str(marker))}\">"
         "const d = window.parent.document;"
         "for (const sel of ['[data-testid=stMain]', '[data-testid=stAppViewContainer]', 'section.main']) {"
         "  const el = d.querySelector(sel); if (el) el.scrollTo({top: 0});"
@@ -930,7 +833,6 @@ def scroll_to_top(marker):
     )
 
 
-# The VitalSense mark: a teal rounded square with a white heartbeat line.
 LOGO_SVG = (
     '<svg class="vs-logo" viewBox="0 0 32 32" aria-hidden="true">'
     '<rect width="32" height="32" rx="9" fill="#0f766e"/>'
@@ -954,7 +856,6 @@ def page_footer():
 
 
 def flow_html(items):
-    """Vertical numbered flow: [(title, text), ...]."""
     rows = "".join(
         f'<div class="item"><div class="rail"><div class="dot">{i}</div><div class="line"></div></div>'
         f'<div class="body"><b>{html.escape(t)}</b><div>{html.escape(d)}</div></div></div>'
@@ -963,10 +864,6 @@ def flow_html(items):
     return f'<div class="vs-flow">{rows}</div>'
 
 
-# ---------------------------------------------------------------- form state across pages
-# Each wizard step draws only its own widgets. Streamlit forgets the value of a widget
-# that is not drawn, so at the top of every run we write every form value back into
-# session_state; that keeps them while the nurse moves between steps and pages.
 BLANK_FORM = form_state(test_cases.make_inputs())
 FORM_KEYS = list(BLANK_FORM)
 
@@ -982,7 +879,6 @@ def keep_form_values():
 
 
 def inputs_from_state():
-    """The inverse of form_state(): the `inputs` dict that validate()/build_row() expect."""
     s = st.session_state
     inputs = {
         "age": s["age"], "gender": s["gender"], "bmi_highest": s["bmi"],
@@ -1010,7 +906,6 @@ def go_step(step):
 
 
 def next_step():
-    """Next button: step 1 needs a valid adult age before moving on."""
     step = st.session_state["step"]
     age = st.session_state["age"]
     if step == 0 and (age is None or age < MIN_AGE):
@@ -1023,22 +918,17 @@ def next_step():
 
 
 def load_demo(inputs):
-    """Demo button: fill the whole form and jump to the Review step."""
     fill_form(inputs)
     go_step(len(WIZARD) - 1)
 
 
 def new_patient():
-    """Blank form, back to step 1. A new patient also gets a new baseline."""
     fill_form(test_cases.make_inputs())
     st.session_state.pop("baseline", None)
     go_step(0)
 
 
-# ---------------------------------------------------------------- the prediction
 def run_assessment():
-    """Same logic as test_cases.py: validate -> build_row -> predict_proba -> risk_band.
-    Returns the list of errors (empty = success, result saved as "current")."""
     inputs = inputs_from_state()
     errors = validate(inputs)
     pain = inputs["nursing"]["pain"]
@@ -1077,11 +967,10 @@ def run_assessment():
 
 CHECKS = [("heartrate", "heart rate"), ("resprate", "respiratory rate"), ("temp", "temperature"),
           ("sysbp", "systolic BP"), ("diasbp", "diastolic BP"), ("spo2", "SpO2")]
-MIN_CHECKS = 4  # fewer measured checks than this: the risk rests mostly on filled-in values
+MIN_CHECKS = 4
 
 
 def missing_checks(inputs):
-    """Which of the 7 bedside checks (6 vitals + complete GCS) have no reading."""
     missing = []
     for key, name in CHECKS:
         values = [inputs.get(f"{key}_highest"), inputs.get(f"{key}_lowest")]
@@ -1093,7 +982,6 @@ def missing_checks(inputs):
 
 
 def completeness_note(inputs):
-    """Amber note listing blank checks; None when everything was measured."""
     missing = missing_checks(inputs)
     if not missing:
         return None
@@ -1104,7 +992,6 @@ def completeness_note(inputs):
 
 
 def verdict_for(result):
-    """One-line status at the top of Results: (style, title, reason)."""
     if len(CHECKS) + 1 - len(missing_checks(result["inputs"])) < MIN_CHECKS:
         return ("watch", "Not enough data",
                 "Too few vital signs were entered for a reliable risk. Enter more readings "
@@ -1149,7 +1036,6 @@ def show_value(value, unit=""):
     return "<i>blank</i>" if value is None else f"{fmt_number(value)}{unit}"
 
 
-# ================================================================ pages
 TOUR_COOKIE = "vs_tour_done"
 TOUR = [
     ("monitor_heart", "Welcome to VitalSense",
@@ -1186,15 +1072,13 @@ FEATURES = [
 
 
 def tour_seen():
-    """True when this browser finished or skipped the tour before (a cookie), or
-    this session already did."""
     if st.session_state.get("tour_done"):
         return True
     if st.session_state.get("tour_replay"):
         return False
     try:
         return st.context.cookies.get(TOUR_COOKIE) == "1"
-    except Exception:  # noqa: BLE001 - no cookies in tests or old browsers
+    except Exception:
         return False
 
 
@@ -1215,7 +1099,6 @@ def replay_tour():
 
 
 def remember_tour():
-    """Write the cookie so the tour is not shown again in this browser (1 year)."""
     with st.container(key="vsjs_cookie"):
         st.iframe(
         "<script>window.parent.document.cookie = "
@@ -1266,7 +1149,6 @@ def page_home():
         return
     remember_tour()
 
-    # ---- hero
     st.markdown(
         '<div class="vs-hero"><div class="kicker">Bedside early warning for nurses</div>'
         f'<h1><span class="vs-logo-big">{LOGO_SVG}</span>VitalSense</h1>'
@@ -1292,7 +1174,6 @@ def page_home():
             if st.button("Open results", icon=":material/arrow_forward:", width="stretch"):
                 st.switch_page(PAGE_RESULTS)
 
-    # ---- the story
     st.markdown(
         '<div class="vs-story"><div class="q">&ldquo;She said she was okay, no dizziness. '
         "Her BP was 160/100. Later she had a stroke.&rdquo;</div>"
@@ -1300,14 +1181,12 @@ def page_home():
         unsafe_allow_html=True,
     )
 
-    # ---- features
     section_label("What VitalSense does")
     st.markdown('<div class="vs-features">' + "".join(
         f'<div class="vs-feature"><span class="material-symbols-rounded">{icon}</span>'
         f"<b>{html.escape(t)}</b><div>{html.escape(d)}</div></div>"
         for icon, t, d in FEATURES) + "</div>", unsafe_allow_html=True)
 
-    # ---- how it works
     section_label("How a bedside check works")
     st.markdown(flow_html([
         ("Assess", "Enter vital signs, GCS, history and your nursing check. About 2 minutes."),
@@ -1323,7 +1202,6 @@ def page_home():
         if st.button("About the AI", icon=":material/model_training:", width="stretch"):
             st.switch_page(PAGE_ABOUT)
 
-    # ---- who it's for
     section_label("Who it is for")
     st.markdown(
         '<div class="vs-who"><div><span class="material-symbols-rounded">medical_services</span>'
@@ -1335,7 +1213,6 @@ def page_home():
         unsafe_allow_html=True,
     )
 
-    # ---- demos
     section_label("Try a demo patient")
     st.caption("Fills the form with sample values and opens the Review step.")
     for i, (label, icon, inputs) in enumerate(DEMOS):
@@ -1351,7 +1228,6 @@ def page_home():
 
 
 def step_has_data(i):
-    """True when wizard step i has at least one entry (so its chip can show a tick)."""
     s = st.session_state
     if i == 0:
         return s["age"] is not None
@@ -1364,7 +1240,7 @@ def step_has_data(i):
         return (s["nx_feels"] != "Not asked" or bool(s["nx_symptoms"]) or s["nx_pain"] is not None
                 or s["nx_skin"] != "Not assessed" or s["nx_cap"] != "Not assessed"
                 or bool(s["nx_complaint"]))
-    return True  # History: "none ticked" is a valid answer
+    return True
 
 
 def wizard_header(step):
@@ -1385,13 +1261,11 @@ def wizard_header(step):
                 unsafe_allow_html=True)
 
 
-WEIGHT_RANGE = (20, 300)   # kg, possible adult values
-HEIGHT_RANGE = (100, 250)  # cm
+WEIGHT_RANGE = (20, 300)
+HEIGHT_RANGE = (100, 250)
 
 
 def bmi_from(weight, height):
-    """BMI = weight (kg) / height (m) squared, rounded to 0.1. None if either is blank
-    or impossible."""
     if weight is None or height is None:
         return None
     if not (WEIGHT_RANGE[0] <= weight <= WEIGHT_RANGE[1]
@@ -1401,12 +1275,10 @@ def bmi_from(weight, height):
 
 
 def update_bmi():
-    """Weight/height callback: the model's BMI input is always calculated, never typed."""
     st.session_state["bmi"] = bmi_from(st.session_state["weight"], st.session_state["height"])
 
 
 def bmi_category(bmi):
-    """WHO adult BMI categories."""
     if bmi < 18.5:
         return "Underweight", rules.WARNING
     if bmi < 25:
@@ -1468,8 +1340,6 @@ NORMAL_TEXT = {
 
 
 def reading_badge(vital, which, value):
-    """Live badge for one typed reading: Normal / Warning / URGENT, or the AHA
-    category for a high blood pressure. Same rules as the Results screen."""
     level = rules.classify_vital(vital, value)
     word, ink, background, border = STATUS_STYLE[level]
     detail = ""
@@ -1487,7 +1357,6 @@ def reading_badge(vital, which, value):
 
 
 def live_status(vital, keys):
-    """Badges under a vital for every value typed so far (nothing if blank)."""
     parts = []
     for key, which in keys:
         value = st.session_state.get(key)
@@ -1506,8 +1375,6 @@ def live_status(vital, keys):
         st.markdown('<div class="vs-lives">' + "".join(parts) + "</div>", unsafe_allow_html=True)
 
 
-# The American Heart Association blood pressure chart, rebuilt as a table.
-# (category, systolic, joiner, diastolic, background, text colour)
 AHA_ROWS = [
     ("Normal", "less than 120", "and", "less than 80", "#7cb342", "#ffffff"),
     ("Elevated", "120-129", "and", "less than 80", "#fdd835", "#1f2933"),
@@ -1519,7 +1386,6 @@ AHA_ROWS = [
 
 
 def aha_chart(category=None):
-    """AHA BP categories table; the row for `category` is marked 'This patient'."""
     rows = []
     for i, (name, systolic, joiner, diastolic, bg, ink) in enumerate(AHA_ROWS):
         mark = ' class="now"' if i == category else ""
@@ -1538,8 +1404,6 @@ def aha_chart(category=None):
 
 
 def bp_summary():
-    """'BP 160/100: AHA High BP Stage 2' once both highest readings are typed.
-    The overall AHA category is the higher of the systolic and diastolic ones."""
     sys_hi, dia_hi = st.session_state.get("sysbp_hi"), st.session_state.get("diasbp_hi")
     if sys_hi is None or dia_hi is None:
         with st.expander("AHA blood pressure chart", icon=":material/table_chart:"):
@@ -1569,8 +1433,6 @@ VITAL_ICONS = {
 
 
 def vital_level(vital, keys):
-    """Worst status of the readings typed so far: None (nothing typed), normal,
-    warning or urgent. An impossible number counts as urgent (it needs fixing)."""
     worst = None
     for key in keys:
         value = st.session_state.get(key)
@@ -1584,8 +1446,6 @@ def vital_level(vital, keys):
 
 
 def vital_card_open(vital, label, unit, keys):
-    """A card per vital. Its key carries the status, so CSS colours the card
-    green / amber / red as soon as a number is typed."""
     level = vital_level(vital, keys) or "empty"
     box = st.container(key=f"vcard_{vital}_{level}")
     with box:
@@ -1715,7 +1575,6 @@ def page_assess():
     brand_bar("New assessment")
     step = st.session_state["step"]
     scroll_to_top(f"assess-{step}")
-    # The invisible characters make it a new expander on each step, so it starts closed.
     with st.expander("Load a demo patient" + "\u200b" * step, icon=":material/science:"):
         for i, (label, icon, inputs) in enumerate(DEMOS):
             st.button(label, icon=f":material/{icon}:", width="stretch", key=f"assess_demo_{i}",
@@ -2061,7 +1920,6 @@ def page_about():
     page_footer()
 
 
-# ================================================================ app shell
 st.set_page_config(page_title="VitalSense", page_icon=":material/monitor_heart:",
                    layout="centered", initial_sidebar_state="collapsed")
 st.markdown(CSS + MOBILE_CSS, unsafe_allow_html=True)

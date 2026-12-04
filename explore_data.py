@@ -1,5 +1,4 @@
 
-"""Quick exploration of the WiDS Datathon 2020 ICU dataset."""
 
 import pandas as pd
 

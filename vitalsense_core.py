@@ -1,8 +1,3 @@
-"""VitalSense core logic shared by the GUI (app.py) and test_cases.py.
-
-No Streamlit code here, so it can be imported without opening the GUI.
-Both files call these SAME functions, so the tests check exactly what the GUI does.
-"""
 
 import joblib
 import numpy as np
@@ -35,7 +30,6 @@ HISTORY = {
 
 
 def load_bundle(path=MODEL_FILE):
-    """Return (pipeline, threshold, feature_columns, death_index)."""
     bundle = joblib.load(path)
     pipeline = bundle["pipeline"]
     death_index = list(pipeline.classes_).index(1)
@@ -43,12 +37,10 @@ def load_bundle(path=MODEL_FILE):
 
 
 def to_nan(value):
-    """A blank number box returns None; the model needs NaN for the imputer."""
     return np.nan if value is None else float(value)
 
 
 def high_low(highest, lowest):
-    """If only one reading was entered, use it for both highest and lowest."""
     if highest is None and lowest is not None:
         highest = lowest
     if lowest is None and highest is not None:
@@ -57,7 +49,6 @@ def high_low(highest, lowest):
 
 
 def validate(inputs):
-    """Return a list of error messages; empty list = inputs are acceptable."""
     errors = []
     age = inputs["age"]
     if age is None:
@@ -85,7 +76,6 @@ def validate(inputs):
 
 
 def build_row(inputs, feature_columns):
-    """One-row DataFrame in EXACTLY the saved feature column order."""
     gender_code = {"Male": 1, "Female": 0}.get(inputs["gender"], np.nan)
     values = {
         "age": to_nan(inputs["age"]),
@@ -113,7 +103,6 @@ def build_row(inputs, feature_columns):
 
 
 def risk_band(risk, threshold):
-    """High if risk >= threshold, Moderate if >= half of it, else Low."""
     if risk >= threshold:
         return "High"
     if risk >= threshold / 2:

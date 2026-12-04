@@ -1,14 +1,3 @@
-"""Audit the VitalSense pipeline outputs for the five project rules.
-
-Checks, using the files the pipeline actually saved:
-  (1) no test-set leakage (imputer medians, overlap between train and test)
-  (2) the APACHE death-probability columns are not used as features
-  (3) the feature order in the model file matches X_train / X_test
-  (4) gender is encoded consistently (M=1, F=0, blanks kept)
-  (5) only adults (age 18+ or blank age) are in the data
-
-Run after the pipeline, from the project folder:  python audit.py
-"""
 
 import json
 

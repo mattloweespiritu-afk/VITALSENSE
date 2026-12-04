@@ -1,7 +1,3 @@
-"""Keep only the columns VITAL SENSE needs, then save them to vitalsense_data.csv.
-
-Run with:  python select_features.py
-"""
 
 import sys
 

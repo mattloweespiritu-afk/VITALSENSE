@@ -1,5 +1,3 @@
-# Patient-level data: NOT uploaded. Re-create it by running the pipeline (see README.md).
-# The app only needs train_stats.json (one number: the training death rate).
 training_v2.csv
 WiDS Datathon 2020 Dictionary.csv
 vitalsense_data.csv
@@ -8,12 +6,10 @@ X_test.csv
 y_train.csv
 y_test.csv
 
-# Python / editor clutter
 __pycache__/
 *.pyc
 .idea/
 
-# Never upload passwords or API keys (none exist now; this is a safety net)
 .streamlit/secrets.toml
 .env
 *.env

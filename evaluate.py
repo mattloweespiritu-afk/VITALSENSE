@@ -1,17 +1,4 @@
 
-"""Evaluate the saved VITAL SENSE model and write slide-ready charts to charts/.
-
-Produces:
-  charts/01_confusion_matrix.png   - what the model got right and wrong
-  charts/02_roc_curves.png         - both models' ranking ability
-  charts/03_feature_importance.png - which inputs drive the prediction
-  charts/04_calibration.png        - are the predicted probabilities honest
-
-The logistic-regression comparison curve is refitted here from X_train.csv,
-because only the winning model was saved.
-
-Run with:  python evaluate.py
-"""
 
 import os
 
@@ -74,7 +61,6 @@ plt.rcParams.update(
 
 
 def style_axes(ax, grid_axis="y"):
-    """Recessive chrome: hairline grid behind the data, no boxing spines."""
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     for side in ("left", "bottom"):

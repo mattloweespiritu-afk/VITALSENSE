@@ -1,13 +1,3 @@
-"""Run three example patients through the SAME code the GUI uses.
-
-Each patient is written as the same `inputs` dictionary the Streamlit form builds,
-then goes through validate() -> build_row() -> predict_proba() -> risk_band(),
-and the flags come from clinical_rules.abnormal_flags(), exactly as in app.py.
-
-The model is NOT changed here; this only reports what it predicts.
-
-Run with:  py -3.13 test_cases.py
-"""
 
 import pandas as pd
 
@@ -16,7 +6,6 @@ from vitalsense_core import HISTORY, build_row, load_bundle, risk_band, validate
 
 
 def make_inputs(**form):
-    """Start from an empty form (everything blank / unticked), then fill in values."""
     inputs = {
         "age": None, "gender": "Not recorded", "bmi_highest": None,
         "elective_surgery": False, "ventilated": False,
@@ -73,7 +62,6 @@ CASES = [
 
 
 def run_patient(inputs, pipeline, threshold, feature_columns, death_index):
-    """Same steps as the 'Assess Patient' button in app.py."""
     errors = validate(inputs)
     if errors:
         return {"errors": errors}

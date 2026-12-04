@@ -1,13 +1,4 @@
 
-"""Encode gender and make a stratified 80/20 train/test split.
-
-Missing values are deliberately LEFT AS-IS here. They get filled during
-training by a SimpleImputer(strategy="median") inside a scikit-learn Pipeline,
-so the median is learned from the training fold only (no leakage from the test
-set) and ships inside the saved model file for the GUI.
-
-Run with:  python preprocess.py
-"""
 
 import json
 
@@ -22,7 +13,7 @@ TARGET = "hospital_death"
 GENDER_MAP = {"M": 1, "F": 0}
 TEST_SIZE = 0.20
 RANDOM_STATE = 42
-STATS_FILE = "train_stats.json"  # training death rate for the app (train data only)
+STATS_FILE = "train_stats.json"
 
 print("=" * 60)
 print("STEP 1: LOADING")
@@ -101,9 +92,6 @@ y_test.to_frame().to_csv("y_test.csv", index=False)
 for filename in ["X_train.csv", "X_test.csv", "y_train.csv", "y_test.csv"]:
     print(f"  saved {filename}")
 
-# The app shows "N x the average risk". It only needs ONE number, the training
-# death rate, so it is saved here in a tiny file. The app then does not need
-# the patient-level CSVs (which are not uploaded to GitHub).
 train_stats = {
     "train_death_rate": float(y_train.mean()),
     "train_rows": int(len(y_train)),

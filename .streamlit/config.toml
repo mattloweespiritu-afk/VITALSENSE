@@ -1,11 +1,10 @@
-# VitalSense look and feel. This only changes colors and fonts, not the model.
 [theme]
 base = "light"
-primaryColor = "#0f766e"             # calm teal: buttons, checkboxes, focus outlines
-backgroundColor = "#f6f8fa"          # light grey-white page
-secondaryBackgroundColor = "#eef3f3" # input boxes and dropdowns
-textColor = "#1f2933"                # dark slate text (softer than pure black)
+primaryColor = "#0f766e"
+backgroundColor = "#f6f8fa"
+secondaryBackgroundColor = "#eef3f3"
+textColor = "#1f2933"
 font = "sans-serif"
-baseRadius = "medium"                # rounded corners on widgets
+baseRadius = "medium"
 borderColor = "#dbe3e6"
 showWidgetBorder = true

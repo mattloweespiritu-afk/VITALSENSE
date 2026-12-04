@@ -1,16 +1,4 @@
 
-"""Train, calibrate, and save the VITAL SENSE model.
-
-Pipeline of work:
-  1-5  compare logistic regression vs random forest with 5-fold CV + a test score
-  6    pick the winner by mean cross-validation ROC-AUC (training set only)
-  7    wrap it in CalibratedClassifierCV (sigmoid vs isotonic) and pick the better
-  8    re-tune the alarm threshold on out-of-fold CALIBRATED probabilities
-  9    score the calibrated model on the untouched test set
-  10   save model + threshold + feature order in one file
-
-Run with:  python train_model.py
-"""
 
 import json
 import os
@@ -52,11 +40,6 @@ TARGET_RECALL = 0.80
 
 
 def pick_threshold(y_true, proba, target_recall):
-    """Sweep cut-offs and return the strictest one that still hits the recall target.
-
-    Strictest = highest threshold, which means the fewest false alarms among
-    the options that clear the safety bar.
-    """
     sweep = []
     for t in np.round(np.arange(0.01, 0.991, 0.01), 2):
         pred = (proba >= t).astype(int)
@@ -75,7 +58,6 @@ def pick_threshold(y_true, proba, target_recall):
 
 
 def score_at(y_true, proba, t):
-    """Metrics for the death class at one cut-off."""
     pred = (proba >= t).astype(int)
     tn, fp, fn, tp = confusion_matrix(y_true, pred, labels=[0, 1]).ravel()
     return {

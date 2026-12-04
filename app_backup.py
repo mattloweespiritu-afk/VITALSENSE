@@ -1,20 +1,4 @@
-﻿"""VitalSense - Streamlit GUI for patient deterioration risk assessment.
-
-ADPIE:
-  Assessment = the form on the left
-  Diagnosis  = risk gauge + risk band + vital-sign tiles + abnormal flags
-  Planning   = suggested nursing priorities (clinical_rules.py)
-  Evaluation = baseline vs re-assessment comparison
-
-Adults only (18+). Decision-support tool, not a diagnosis.
-
-This file is only the screen. The prediction itself is the same four steps as
-test_cases.py: validate() -> build_row() -> predict_proba() -> risk_band(),
-and the alarm is always `risk >= saved threshold` (never .predict()).
-
-Run with:  py -3.13 -m streamlit run app.py
-"""
-
+﻿
 import html
 import json
 from datetime import datetime
@@ -29,7 +13,7 @@ from vitalsense_core import (
     HISTORY, LIMITS, MIN_AGE, build_row, load_bundle, risk_band, validate,
 )
 
-STATS_FILE = "train_stats.json"  # written by preprocess.py: the training death rate
+STATS_FILE = "train_stats.json"
 VITAL_KEYS = ("heartrate", "resprate", "temp", "sysbp", "diasbp")
 
 GCS_EYE = {
@@ -57,7 +41,6 @@ GCS_MOTOR = {
     1: "1 - No motor response",
 }
 
-# Colours: (text colour, light background) for each band / status.
 BAND_STYLE = {
     "High": ("#b42318", "#fef3f2"),
     "Moderate": ("#8a6100", "#fff8db"),
@@ -69,12 +52,11 @@ STATUS_STYLE = {
     rules.URGENT: ("URGENT", "#b42318", "#fef3f2", "#fecdca"),
     None: ("Not recorded", "#667085", "#f2f4f7", "#e4e7ec"),
 }
-NOTE_STYLE = ("Note", "#155e75", "#ecfeff", "#a5f3fc")  # AHA "Elevated" BP: a note, not a flag
+NOTE_STYLE = ("Note", "#155e75", "#ecfeff", "#a5f3fc")
 SEVERITY_RANK = {None: 0, rules.NORMAL: 1, rules.WARNING: 2, rules.URGENT: 3}
 
 STEPS = ["Assessment", "Diagnosis", "Planning", "Evaluation"]
 
-# The six small tiles: (short name, long name, vitals from clinical_rules, unit).
 TILES = [
     ("HR", "Heart rate", ("heartrate",), "/min"),
     ("RR", "Respiratory rate", ("resprate",), "/min"),
@@ -84,8 +66,6 @@ TILES = [
     ("GCS", "Glasgow Coma Scale", None, "/ 15"),
 ]
 
-# The nursing story behind VitalSense: "she said she was okay, no dizziness,
-# but her BP was 160/100". Demo values only, not a real patient.
 FEELS_FINE_DEMO = test_cases.make_inputs(
     age=62, gender="Female",
     temp_highest=36.8, heartrate_highest=88, resprate_highest=18, spo2_lowest=97,
@@ -102,12 +82,8 @@ EMPTY_NURSING = {
     "cap_refill": "Not assessed", "family_history": [], "complaint": "",
 }
 
-GAUGE_MAX = 20  # the gauge runs from 0% to 20%; the big number always shows the true value
+GAUGE_MAX = 20
 
-# Design tokens: teal theme from .streamlit/config.toml, one typeface (Atkinson
-# Hyperlegible Next, made for legibility), a 4/8 px spacing scale, and a type
-# scale of 0.8125 / 0.875 / 1 / 1.25 / 2.44 rem plus 3.8 rem for the risk number.
-# If the font cannot load (no internet), the browser falls back to Segoe UI / sans-serif.
 FONT_FAMILY = "'Atkinson Hyperlegible Next', 'Segoe UI', system-ui, sans-serif"
 CSS = """
 <style>
@@ -122,7 +98,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 [data-baseweb="select"], [data-testid="stCaptionContainer"] { font-family: var(--vs-font); }
 .block-container { padding-top: var(--vs-s5); }
 
-/* ---- header: a plain teal band; the product name is the only large type */
 .vs-header {
     background: var(--vs-teal-deep); color: #ffffff; border-radius: 12px;
     padding: var(--vs-s5) var(--vs-s5); margin-bottom: var(--vs-s4);
@@ -136,7 +111,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
     padding: var(--vs-s1) var(--vs-s3); font-size: 0.875rem; font-weight: 600;
 }
 
-/* ---- ADPIE steps: a real sequence, so numbered */
 .vs-steps { display: flex; gap: var(--vs-s2); margin-bottom: var(--vs-s5); flex-wrap: wrap; }
 .vs-step {
     flex: 1 1 150px; display: flex; align-items: center; gap: var(--vs-s3);
@@ -154,7 +128,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 .vs-step.current { color: var(--vs-teal-deep); border-bottom-color: var(--vs-teal); }
 .vs-step.current .num { background: var(--vs-teal); color: #ffffff; }
 
-/* ---- cards: input cards are flat; the results card is the one with a teal edge */
 [class*="st-key-card_"] {
     background: var(--vs-surface); border: 1px solid var(--vs-rule); border-radius: 10px;
     padding: var(--vs-s4) var(--vs-s5) var(--vs-s5) var(--vs-s5);
@@ -173,7 +146,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
     margin: var(--vs-s5) 0 var(--vs-s1) 0;
 }
 
-/* ---- the one bold element: the risk readout */
 .vs-legend {
     display: flex; justify-content: center; gap: var(--vs-s4); flex-wrap: wrap;
     font-size: 0.8125rem; color: var(--vs-muted); margin: 0 0 var(--vs-s3) 0;
@@ -198,7 +170,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 .vs-alert { background: #fef3f2; border: 1px solid #fecdca; border-left: 6px solid #b42318; border-radius: 10px; padding: 10px 14px; color: #7a271a; font-size: 0.9375rem; margin: var(--vs-s3) 0; }
 .risk-label { color: #344054; font-size: 0.875rem; line-height: 1.45; max-width: 34ch; }
 
-/* ---- vital tiles: two rows of three, like a bedside monitor */
 .vs-tiles {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--vs-s2); margin: var(--vs-s2) 0 var(--vs-s4) 0;
@@ -217,7 +188,6 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 .vs-tile .t-status { font-size: 0.875rem; font-weight: 800; }
 .vs-tile .t-note { font-size: 0.8125rem; color: var(--vs-muted); }
 
-/* ---- flags and notes */
 .vs-group { font-weight: 700; color: var(--vs-ink); font-size: 0.9375rem; margin: var(--vs-s3) 0 var(--vs-s2) 0; }
 .vs-flag {
     display: flex; gap: var(--vs-s2); align-items: flex-start; border-radius: 8px;
@@ -236,9 +206,7 @@ html, body, .stApp, .stMarkdown, [data-testid="stWidgetLabel"], input, textarea,
 """
 
 
-# ---------------------------------------------------------------- helpers
 def fmt_number(value):
-    """135.0 -> '135', 39.4 -> '39.4'."""
     return f"{float(value):g}"
 
 
@@ -262,7 +230,6 @@ def load_train_death_rate():
 
 
 def number(label, key, low, high, step=1.0, fmt="%.0f"):
-    """Optional number box: starts blank (None) so blanks reach the imputer."""
     return st.number_input(
         label, min_value=None, max_value=None, value=None, step=step,
         format=fmt, key=key, placeholder="blank",
@@ -270,9 +237,7 @@ def number(label, key, low, high, step=1.0, fmt="%.0f"):
     )
 
 
-# ---------------------------------------------------------------- demo patients
 def form_state(inputs):
-    """Turn an `inputs` dict (as in test_cases.py) into the form's widget values."""
     def num(value):
         return None if value is None else float(value)
 
@@ -302,27 +267,14 @@ def form_state(inputs):
     return state
 
 
-# ---------------------------------------------------------------- Evaluation state
-# st.session_state holds two results:
-#   "current"  - the latest assessment (replaced by every Assess Patient click)
-#   "baseline" - a saved copy of an earlier "current" (only Clear baseline removes it)
-# Each has a unique "id", so we can tell a NEW assessment from the saved one.
 
 def fill_form(inputs):
-    """Demo-patient button callback: put values in the form.
-
-    The old "current" result is removed (it belonged to the old form values),
-    but "baseline" is NEVER touched here, so you can: load unstable -> assess ->
-    save baseline -> load after interventions -> assess -> see the comparison.
-    """
     st.session_state.update(form_state(inputs))
     st.session_state.pop("current", None)
     st.session_state["errors"] = []
 
 
 def save_baseline():
-    """'Save as baseline' callback. Runs BEFORE the page is redrawn, so the
-    Evaluation section shows the saved baseline on the same click."""
     current = st.session_state.get("current")
     if current is not None:
         st.session_state["baseline"] = {
@@ -331,13 +283,10 @@ def save_baseline():
 
 
 def clear_baseline():
-    """'Clear baseline' callback: the only place the baseline is removed."""
     st.session_state.pop("baseline", None)
 
 
-# ---------------------------------------------------------------- results pieces
 def step_indicator(current):
-    """Four ADPIE boxes; steps before `current` are ticked, `current` is highlighted."""
     subs = ["Enter bedside data", "Risk + flags", "Nursing priorities", "Re-assess and compare"]
     boxes = []
     for i, (name, sub) in enumerate(zip(STEPS, subs)):
@@ -351,11 +300,6 @@ def step_indicator(current):
 
 
 def risk_gauge(risk, threshold):
-    """Semicircle gauge with Low / Moderate / High zones at threshold/2 and threshold.
-
-    Only four ticks (0, the two cut-offs, the end) so no two labels sit close
-    together, and the zone names are drawn below the chart (gauge_legend), not on it.
-    """
     moderate_cut, high_cut = threshold / 2 * 100, threshold * 100
     shown = min(risk * 100, GAUGE_MAX)
     ink = BAND_STYLE[risk_band(risk, threshold)][0]
@@ -388,7 +332,6 @@ def risk_gauge(risk, threshold):
 
 
 def gauge_legend(threshold):
-    """Zone names under the gauge, as page text so they can never overlap the ticks."""
     zones = [("Low", f"below {threshold / 2:.1%}", "#d1fadf", "#067647"),
              ("Moderate", f"{threshold / 2:.1%} to {threshold:.1%}", "#fef0c7", "#8a6100"),
              ("High", f"{threshold:.1%} or more", "#fee4e2", "#b42318")]
@@ -401,7 +344,6 @@ def gauge_legend(threshold):
 
 
 def vital_tiles(patient):
-    """One tile per vital: worst status of its readings, coloured and written in words."""
     findings = rules.assess(patient)
     ventilated = rules.on_ventilator(patient)
     bp = rules.bp_overall(patient)
@@ -453,7 +395,6 @@ def vital_tiles(patient):
 
 
 def flag_badges(flags):
-    """Flags grouped by problem area: red badge for URGENT, amber for warning."""
     parts = []
     for group, items in flags.items():
         parts.append(f'<div class="vs-group">{html.escape(group)}</div>')
@@ -469,7 +410,6 @@ def flag_badges(flags):
 
 
 def note_badges(notes):
-    """Notes that are not flags (AHA 'Elevated' blood pressure)."""
     word, ink, background, border = NOTE_STYLE
     return "".join(
         f'<div class="vs-flag" style="background:{background};border-color:{border};">'
@@ -480,14 +420,6 @@ def note_badges(notes):
 
 
 def evaluation_chart(baseline, current, threshold):
-    """Bars for the baseline (and the new assessment, if given), with the band
-    cut-offs as dashed lines.
-
-    current=None draws ONE bar (just after saving the baseline); otherwise two bars.
-    The cut-off labels sit in the right margin, OUTSIDE the bars, and "High" is
-    drawn just above its line while "Moderate" is drawn just below its line, so
-    the two labels cannot overlap even when the lines are close together.
-    """
     shown = [("Baseline", baseline)] + ([("Now", current)] if current is not None else [])
     labels = [f"{name}<br>{item['time']}" for name, item in shown]
     risks = [item["risk"] * 100 for _, item in shown]
@@ -516,12 +448,6 @@ def evaluation_chart(baseline, current, threshold):
 
 
 def evaluation_state(baseline, current):
-    """Which Evaluation view to show.
-
-    "none"     no baseline saved yet
-    "saved"    the baseline IS the current assessment (just saved): one bar + note
-    "compare"  a NEW assessment since the baseline (different id): two bars + verdict
-    """
     if baseline is None:
         return "none"
     if current is None or baseline["id"] == current["id"]:
@@ -529,7 +455,6 @@ def evaluation_state(baseline, current):
     return "compare"
 
 
-# Evaluation message boxes: teal theme (not Streamlit's blue st.info).
 EVAL_STYLE = {
     "teal": ("#134e4a", "#f0fdfa", "#99f6e4"),
     "Improved": ("#067647", "#ecfdf3", "#abefc6"),
@@ -548,7 +473,6 @@ def eval_note(style, html_text):
 
 
 def summary_text(result, threshold, baseline):
-    """Plain-text report of inputs, risk, band, flags and priorities for download."""
     inputs = result["inputs"]
 
     def show(value, unit=""):
@@ -653,13 +577,11 @@ def summary_text(result, threshold, baseline):
 
 
 def evaluation_verdict(change):
-    """Improved / Worsened / Unchanged (less than 0.1 percentage point = Unchanged)."""
     if abs(change) < 0.001:
         return "Unchanged"
     return "Improved" if change < 0 else "Worsened"
 
 
-# ================================================================ page
 st.set_page_config(page_title="VitalSense", page_icon=":material/monitor_heart:", layout="wide")
 st.markdown(CSS, unsafe_allow_html=True)
 st.markdown(
@@ -669,7 +591,7 @@ st.markdown(
     '<div class="vs-badge">Adults 18+, decision support only</div></div>',
     unsafe_allow_html=True,
 )
-steps_slot = st.empty()  # filled at the end, once we know which step we are on
+steps_slot = st.empty()
 
 try:
     pipeline, threshold, feature_columns, death_index = load_model()
@@ -744,8 +666,6 @@ with left:
 
     with st.container(key="card_gcs"):
         card_title("psychology", "Neurological - Glasgow Coma Scale")
-        # One select per row (full width) so long options like
-        # "4 - Opens spontaneously" are never cut off.
         inputs["gcs_eye"] = st.selectbox(
             "Eye opening (1-4)", list(GCS_EYE), format_func=GCS_EYE.get, key="gcs_eye"
         )
@@ -799,7 +719,6 @@ with left:
     assess_clicked = st.button("Assess Patient", type="primary", icon=":material/stethoscope:",
                                width="stretch")
 
-# ---------------- the prediction (unchanged logic, same as test_cases.py)
 if assess_clicked:
     errors = validate(inputs)
     pain = inputs["nursing"]["pain"]
@@ -807,15 +726,13 @@ if assess_clicked:
         errors.append(f"Pain score must be between 0 and 10 (entered {pain:g}).")
     if errors:
         st.session_state["errors"] = errors
-        st.session_state.pop("current", None)  # never touches "baseline"
+        st.session_state.pop("current", None)
     else:
         st.session_state["errors"] = []
         row = build_row(inputs, feature_columns)
         risk = float(pipeline.predict_proba(row)[0, death_index])
         patient = {c: (None if pd.isna(v) else v) for c, v in row.iloc[0].items()}
         now = datetime.now()
-        # Every click gets a NEW id, so Evaluation can tell a re-assessment from the
-        # baseline even if both happen within the same second. "baseline" is not touched.
         band = risk_band(risk, threshold)
         nursing_input = {**inputs["nursing"], "symptoms": list(inputs["nursing"]["symptoms"]),
                          "family_history": list(inputs["nursing"]["family_history"])}
@@ -843,9 +760,6 @@ with right, st.container(key="card_results"):
     for message in st.session_state.get("errors", []):
         st.error(message)
 
-    # By now every state change for this click is done: the button callbacks ran
-    # before the script, and Assess Patient ran just above. So everything drawn
-    # below reflects THIS click, never the previous one.
     result = st.session_state.get("current")
     saved = st.session_state.get("baseline")
     if result is None:
@@ -863,7 +777,6 @@ with right, st.container(key="card_results"):
         risk, band = result["risk"], result["band"]
         ink, background = BAND_STYLE[band]
 
-        # ---- Diagnosis: gauge + big number + band in words
         card_title("analytics", "Diagnosis")
         st.caption(f"Assessed at {result['time']}")
         st.plotly_chart(risk_gauge(risk, threshold), width="stretch",
@@ -947,7 +860,6 @@ with right, st.container(key="card_results"):
                 unsafe_allow_html=True,
             )
 
-        # ---- Planning
         st.divider()
         card_title("checklist", "Planning - suggested nursing priorities")
         if not result["priorities"]:
@@ -959,7 +871,6 @@ with right, st.container(key="card_results"):
                 st.markdown(f"**{group}**")
                 st.markdown("\n".join(f"- {item}" for item in items))
 
-        # ---- Evaluation
         st.divider()
         card_title("compare_arrows", "Evaluation")
         baseline = st.session_state.get("baseline")
@@ -1007,7 +918,6 @@ with right, st.container(key="card_results"):
             mime="text/plain", icon=":material/download:", type="primary", width="stretch",
         )
 
-# ---------------- step indicator (drawn last, shown at the top)
 result = st.session_state.get("current")
 if result is None:
     current_step = 0
